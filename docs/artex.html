@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="manifest" href="manifest.webmanifest">
+    <title>T3MP3ST — ARTEX</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        try { var _t3mpTheme = localStorage.getItem('t3mp3st_theme'); if (_t3mpTheme && _t3mpTheme !== 'storm') document.documentElement.setAttribute('data-theme', _t3mpTheme); } catch (e) {}
+    </script>
+    <script>
+        (function () {
+            var embedded = false;
+            try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+            if (embedded && !/[?&]standalone/.test(location.search)) {
+                document.documentElement.classList.add('t3mp-embedded');
+                var s = document.createElement('style');
+                s.id = 't3mpEmbedGuard';
+                s.textContent = '.t3mp-embedded .sidebar{display:none!important}' +
+                    '.t3mp-embedded .main-content{margin-left:0!important;width:100%!important}' +
+                    '.t3mp-embedded .mobile-toggle{display:none!important}';
+                document.head.appendChild(s);
+            }
+        })();
+    </script>
+    <style>
+        :root {
+            --bg-primary: #071017;
+            --bg-secondary: #0b1822;
+            --bg-tertiary: #102534;
+            --bg-card: #0c1b25;
+            --surface: #10212d;
+            --card-bg: #0c1b25;
+            --border-color: #1e4053;
+            --border-glow: #2fffd255;
+            --text-primary: #e0e0e0;
+            --text-secondary: #9baeb8;
+            --text-muted: #6f8794;
+            --accent: #2fffd2;
+            --accent-dim: #17c7a8;
+            --accent-glow: #2fffd233;
+            --brand: #00ff88;
+            --brand-rgb: 0, 255, 136;
+            --accent-rgb: 47, 255, 210;
+            --cyan-rgb: 0, 212, 255;
+            --danger: #ff4757;
+            --warning: #ffa502;
+            --info: #3742fa;
+            --error: #ff4757;
+            --purple: #a855f7;
+            --cyan: #00d4ff;
+            --storm-blue: #0b3d5c;
+            --deep-sea: #06111a;
+            --brass: #f5b84b;
+            --brass-glow: #f5b84b33;
+            --strix: #2b9246;
+            --strix-glow: #2b924633;
+            --strix-rgb: 43, 146, 70;
+            --sidebar-width: 240px;
+        }
+        html[data-theme="ember"] {
+            --accent: #ffab40; --accent-dim: #f5871f; --accent-glow: #ffab4033; --border-glow: #ffab4055;
+            --cyan: #ffd15c; --storm-blue: #5c320b; --brass: #ff8c42; --brass-glow: #ff8c4233;
+            --brand: #ffab40; --brand-rgb: 255, 171, 64; --accent-rgb: 255, 171, 64; --cyan-rgb: 255, 209, 92;
+        }
+        html[data-theme="crimson"] {
+            --accent: #ff5470; --accent-dim: #e23e5a; --accent-glow: #ff547033; --border-glow: #ff547055;
+            --cyan: #ff8fa3; --storm-blue: #5c0b1e; --brass: #ff7a8a; --brass-glow: #ff7a8a33;
+            --brand: #ff5470; --brand-rgb: 255, 84, 112; --accent-rgb: 255, 84, 112; --cyan-rgb: 255, 143, 163;
+        }
+        html[data-theme="void"] {
+            --accent: #b57bff; --accent-dim: #9d5cf0; --accent-glow: #b57bff33; --border-glow: #b57bff55;
+            --cyan: #d4a5ff; --storm-blue: #2e0b5c; --brass: #c79bff; --brass-glow: #c79bff33;
+            --brand: #b57bff; --brand-rgb: 181, 123, 255; --accent-rgb: 181, 123, 255; --cyan-rgb: 212, 165, 255;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background:
+                linear-gradient(180deg, rgba(7, 16, 23, 0.94), rgba(4, 12, 18, 0.98)),
+                repeating-linear-gradient(90deg, rgba(var(--accent-rgb), 0.03) 0 1px, transparent 1px 120px),
+                var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        .bg-grid {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+            background-image:
+                linear-gradient(rgba(var(--accent-rgb), 0.035) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(var(--accent-rgb), 0.03) 1px, transparent 1px),
+                repeating-linear-gradient(135deg, transparent 0 42px, rgba(245, 184, 75, 0.035) 42px 43px, transparent 43px 86px);
+            background-size: 50px 50px; pointer-events: none; z-index: 0;
+        }
+        .app-container { display: flex; min-height: 100vh; position: relative; z-index: 1; }
+        .sidebar {
+            width: var(--sidebar-width);
+            background: linear-gradient(180deg, #081621, var(--bg-secondary) 42%, #071017);
+            border-right: 1px solid var(--border-color);
+            display: flex; flex-direction: column; position: fixed; height: 100vh; z-index: 100; transition: transform 0.3s;
+        }
+        .sidebar-header { padding: 20px; border-bottom: 1px solid var(--border-color); }
+        .api-status-bar {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 8px 15px; background: rgba(0, 0, 0, 0.3);
+            border-bottom: 1px solid var(--border-color); font-size: 11px;
+        }
+        .api-status-indicator { display: flex; align-items: center; gap: 8px; }
+        .api-dot { width: 8px; height: 8px; border-radius: 50%; background: #666; animation: pulse 2s infinite; }
+        .api-dot.connected { background: var(--brand); box-shadow: 0 0 8px var(--brand); }
+        .api-dot.disconnected { background: #ff4444; box-shadow: 0 0 8px #ff4444; animation: none; }
+        .api-dot.llm-ready { background: var(--brand); box-shadow: 0 0 10px var(--brand), 0 0 24px var(--brand); animation: llmGlowPulse 1.6s ease-in-out infinite; }
+        .api-text { color: #888; font-family: 'JetBrains Mono', monospace; }
+        .api-text.connected { color: var(--brand); }
+        .api-text.llm-ready { color: var(--brand); text-shadow: 0 0 8px var(--brand); }
+        .api-status-bar:has(.api-dot.llm-ready) { border-bottom-color: var(--brand); box-shadow: inset 0 -10px 18px -14px var(--brand), 0 2px 12px -7px var(--brand); }
+        @keyframes llmGlowPulse { 0%,100%{box-shadow:0 0 6px var(--brand),0 0 14px var(--brand);} 50%{box-shadow:0 0 10px var(--brand),0 0 26px var(--brand);} }
+        .api-reconnect-btn { background:none; border:1px solid #444; color:#888; width:22px; height:22px; border-radius:4px; cursor:pointer; font-size:12px; transition:all 0.2s; }
+        .api-reconnect-btn:hover { border-color:var(--accent); color:var(--accent); transform:rotate(180deg); }
+        @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.5;} }
+        .logo { font-family:'JetBrains Mono',monospace; font-size:22px; font-weight:700; color:var(--accent); text-shadow:0 0 20px var(--accent-glow); display:flex; align-items:center; gap:10px; }
+        .logo-icon { width:36px; height:36px; background:linear-gradient(135deg,var(--accent),var(--storm-blue)); border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:18px; }
+        .version-badge { font-size:10px; background:var(--bg-tertiary); padding:2px 6px; border-radius:4px; color:var(--text-secondary); margin-left:auto; }
+        .nav-section { padding:15px 10px; flex:1; overflow-y:auto; }
+        .nav-label { font-size:10px; text-transform:uppercase; color:var(--text-muted); padding:10px 15px 5px; letter-spacing:1px; }
+        .nav-item { display:flex; align-items:center; gap:12px; padding:11px 15px; border-radius:8px; cursor:pointer; transition:all 0.2s; margin:2px 5px; color:var(--text-secondary); font-size:14px; text-decoration:none; }
+        .nav-item:hover { background:var(--bg-tertiary); color:var(--text-primary); }
+        .nav-item.active { background:var(--accent-glow); color:var(--accent); border:1px solid var(--border-glow); }
+        .nav-item.strix-active { background:rgba(var(--strix-rgb),0.14); color:var(--strix); border:1px solid rgba(var(--strix-rgb),0.35); box-shadow:0 0 14px var(--strix-glow); }
+            .nav-item.artex-active { background:rgba(255,171,64,0.14); color:#ffab40; border:1px solid rgba(255,171,64,0.4); }
+        .nav-item .icon { font-size:16px; width:22px; text-align:center; }
+        .nav-item .badge { margin-left:auto; background:var(--danger); color:white; font-size:10px; padding:2px 7px; border-radius:10px; }
+        .sidebar-footer { padding:15px; border-top:1px solid var(--border-color); }
+        .status-indicator { display:flex; align-items:center; gap:10px; padding:10px; background:var(--bg-tertiary); border-radius:8px; font-size:12px; }
+        .status-dot { width:8px; height:8px; border-radius:50%; background:var(--accent); animation:pulse 2s infinite; }
+        .status-dot.offline { background:var(--text-muted); animation:none; }
+        .theme-switcher { display:flex; align-items:center; gap:8px; margin-top:10px; padding:8px 10px; background:var(--bg-tertiary); border-radius:8px; }
+        .theme-switcher .ts-label { font-size:10px; text-transform:uppercase; letter-spacing:1px; color:var(--text-muted); margin-right:auto; }
+        .theme-swatch { width:18px; height:18px; border-radius:50%; cursor:pointer; padding:0; border:2px solid transparent; background-clip:padding-box; transition:transform 0.15s,border-color 0.15s; }
+        .theme-swatch:hover { transform:scale(1.18); }
+        .theme-swatch.active { border-color:var(--text-primary); box-shadow:0 0 8px currentColor; }
+        .mobile-toggle { display:none; position:fixed; top:12px; left:12px; z-index:200; background:var(--bg-card); border:1px solid var(--border-color); color:var(--text-primary); width:36px; height:36px; border-radius:6px; font-size:18px; cursor:pointer; }
+        @media (max-width:768px){ .mobile-toggle{display:block;} .sidebar{transform:translateX(-100%);} .sidebar.open{transform:translateX(0);} .main-content{margin-left:0!important;width:100%!important;} }
+        .main-content { margin-left:var(--sidebar-width); flex:1; display:flex; flex-direction:column; min-height:100vh; background:radial-gradient(circle at 50% 0%, rgba(43,146,70,0.06) 0%, transparent 58%); }
+        .header { height:60px; border-bottom:1px solid var(--border-color); display:flex; align-items:center; justify-content:space-between; padding:0 24px; background:rgba(7,16,23,0.85); backdrop-filter:blur(8px); position:sticky; top:0; z-index:100; }
+        .header-title { font-size:16px; font-weight:700; letter-spacing:1px; color:#fff; display:flex; align-items:center; gap:10px; }
+        .header-actions { display:flex; align-items:center; gap:12px; }
+        .egress-badge { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:6px; cursor:pointer; user-select:none; font-size:11px; font-family:'JetBrains Mono',monospace; border:1px solid rgba(255,255,255,0.14); background:rgba(255,255,255,0.04); transition:background .15s,border-color .15s; }
+        .egress-badge:hover{ background:rgba(255,255,255,0.08); }
+        .egress-badge .egress-dot{width:8px;height:8px;border-radius:50%;background:#888;flex:0 0 auto;}
+        .egress-badge .egress-label{color:#9aa;font-weight:600;letter-spacing:.5px;}
+        .egress-badge .egress-ip{color:#cfd;font-weight:700;}
+        .egress-loading .egress-dot{background:#888;animation:egressPulse 1s ease-in-out infinite;}
+        .egress-proxied{border-color:rgba(0,255,136,0.4);background:rgba(0,255,136,0.08);}
+        .egress-proxied .egress-dot{background:#00ff88;box-shadow:0 0 6px rgba(0,255,136,0.7);}
+        .egress-proxied .egress-ip{color:#7CFFC4;}
+        .egress-leak{border-color:#ff0033!important;background:rgba(255,0,51,0.16)!important;animation:egressGlowPulse 1.2s ease-in-out infinite!important;}
+        .egress-leak .egress-dot{background:#ff0033!important;box-shadow:0 0 10px #ff0033,0 0 20px #ff0033!important;animation:egressDotPulse 1.2s ease-in-out infinite!important;}
+        .egress-leak .egress-label{color:#ff4d6d!important;font-weight:700!important;text-shadow:0 0 8px rgba(255,0,51,0.8)!important;}
+        .egress-leak .egress-ip{color:#fff!important;font-weight:800!important;text-shadow:0 0 10px #ff0033,0 0 20px #ff0033!important;animation:egressTextPulse 1.2s ease-in-out infinite!important;}
+        @keyframes egressPulse{0%,100%{opacity:1;}50%{opacity:.35;}}
+        @keyframes egressGlowPulse{0%,100%{border-color:#ff0033;background:rgba(255,0,51,0.22);box-shadow:0 0 15px rgba(255,0,51,0.85),0 0 30px rgba(255,0,51,0.45),inset 0 0 12px rgba(255,0,51,0.35);}50%{border-color:rgba(255,0,51,0.45);background:rgba(255,0,51,0.08);box-shadow:0 0 6px rgba(255,0,51,0.35),inset 0 0 4px rgba(255,0,51,0.1);}}
+        @keyframes egressDotPulse{0%,100%{transform:scale(1.2);box-shadow:0 0 12px #ff0033,0 0 22px #ff0033;}50%{transform:scale(0.85);box-shadow:0 0 4px #ff0033;}}
+        @keyframes egressTextPulse{0%,100%{opacity:1;text-shadow:0 0 10px #ff0033,0 0 22px #ff0033,0 0 35px rgba(255,0,51,0.8);}50%{opacity:0.55;text-shadow:0 0 4px #ff0033,0 0 8px rgba(255,0,51,0.4);}}
+        .page-content{padding:24px;max-width:1440px;width:100%;margin:0 auto;}
+        .btn{font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;letter-spacing:0.5px;padding:10px 16px;border-radius:7px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:all .15s;}
+        .btn:disabled{opacity:0.45;cursor:not-allowed;}
+        .btn-primary{background:var(--strix);color:#fff;box-shadow:0 0 14px var(--strix-glow);}
+        .btn-primary:hover{filter:brightness(1.12);}
+        .btn-ghost{background:var(--bg-tertiary);color:var(--text-secondary);border:1px solid var(--border-color);}
+        .btn-ghost:hover{border-color:var(--accent);color:var(--accent);}
+        .btn-accent{background:var(--brand);color:#000;}
+        .btn-accent:hover{filter:brightness(1.08);}
+        /* Strix page specifics */
+        .strix-hero{
+            display:flex;justify-content:space-between;align-items:center;
+            background:
+                radial-gradient(circle at 18% 50%, rgba(var(--strix-rgb),0.20), transparent 22%),
+                radial-gradient(circle at 88% 20%, rgba(var(--cyan-rgb),0.08), transparent 18%),
+                linear-gradient(135deg, rgba(10,28,22,0.96), rgba(11,24,34,0.98));
+            border:1px solid rgba(var(--strix-rgb),0.45);border-radius:12px;
+            padding:22px 24px;margin-bottom:18px;position:relative;overflow:hidden;
+            box-shadow:0 0 0 1px rgba(var(--strix-rgb),0.08), 0 18px 40px rgba(0,0,0,0.35);
+        }
+        .strix-hero::before{content:'';position:absolute;inset:0 0 auto 0;height:2px;background:linear-gradient(90deg,var(--strix),var(--brand),transparent);}
+        .strix-hero h1{font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:700;color:#fff;letter-spacing:1px;display:flex;align-items:center;gap:12px;}
+        .strix-hero h1 span.sx{color:var(--strix);text-shadow:0 0 14px var(--strix-glow);}
+        .strix-hero p{color:var(--text-secondary);font-size:13px;margin-top:6px;max-width:640px;line-height:1.5;}
+        .strix-badge{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;letter-spacing:1px;padding:4px 8px;border-radius:999px;background:rgba(var(--strix-rgb),0.16);color:var(--strix);border:1px solid rgba(var(--strix-rgb),0.35);}
+        .stats-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px;}
+        @media(max-width:900px){.stats-grid{grid-template-columns:repeat(2,1fr);}}
+        @media(max-width:500px){.stats-grid{grid-template-columns:1fr;}}
+        .stat-card{background:var(--bg-card);border:1px solid var(--border-color);border-radius:10px;padding:16px 18px;position:relative;overflow:hidden;}
+        .stat-card::after{content:'';position:absolute;top:0;left:0;width:3px;height:100%;background:var(--strix);}
+        .stat-card.accent::after{background:var(--brand);}
+        .stat-card.cyan::after{background:var(--cyan);}
+        .stat-card.brass::after{background:var(--brass);}
+        .stat-value{font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:700;color:#fff;}
+        .stat-label{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--text-secondary);margin-top:4px;}
+        .strix-grid{display:grid;grid-template-columns:1.15fr 0.85fr;gap:16px;margin-bottom:16px;}
+        @media(max-width:1000px){.strix-grid{grid-template-columns:1fr;}}
+        .card{background:var(--bg-card);border:1px solid var(--border-color);border-radius:10px;overflow:hidden;}
+        .card-head{padding:14px 16px;border-bottom:1px solid var(--border-color);display:flex;align-items:center;justify-content:space-between;background:rgba(0,0,0,0.18);}
+        .card-title{font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;letter-spacing:0.8px;color:#fff;display:flex;align-items:center;gap:8px;}
+        .card-body{padding:16px;}
+        .kv{font-size:12px;color:var(--text-secondary);line-height:1.6;}
+        .kv b{color:var(--text-primary);}
+        .field{margin-bottom:12px;}
+        .field label{font-size:11px;font-weight:600;letter-spacing:0.6px;color:var(--text-secondary);display:block;margin-bottom:6px;text-transform:uppercase;}
+        .field input,.field select,.field textarea{
+            width:100%;background:rgba(0,0,0,0.35);border:1px solid var(--border-color);border-radius:7px;
+            padding:10px 12px;color:var(--text-primary);font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;transition:border-color .15s,box-shadow .15s;
+        }
+        .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--strix);box-shadow:0 0 0 3px rgba(var(--strix-rgb),0.18);}
+        .field textarea{min-height:72px;resize:vertical;}
+        .row{display:flex;gap:10px;flex-wrap:wrap;}
+        .chip{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;letter-spacing:0.5px;padding:4px 8px;border-radius:999px;border:1px solid var(--border-color);color:var(--text-secondary);background:rgba(255,255,255,0.04);}
+        .chip.on{color:var(--strix);border-color:rgba(var(--strix-rgb),0.45);background:rgba(var(--strix-rgb),0.10);}
+        .run-list{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;padding-right:4px;}
+        .run-item{border:1px solid var(--border-color);border-radius:8px;padding:12px;background:rgba(0,0,0,0.18);cursor:pointer;transition:border-color .15s,background .15s;}
+        .run-item:hover{border-color:rgba(var(--strix-rgb),0.45);background:rgba(var(--strix-rgb),0.06);}
+        .run-item.active{border-color:var(--strix);box-shadow:0 0 12px var(--strix-glow);}
+        .run-name{font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        .run-meta{font-size:11px;color:var(--text-muted);margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;}
+        .sev-dot{width:8px;height:8px;border-radius:50%;display:inline-block;vertical-align:middle;margin-right:4px;}
+        .sev-critical{background:var(--danger);box-shadow:0 0 6px rgba(255,71,87,0.7);}
+        .sev-high{background:var(--warning);} .sev-medium{background:var(--brass);} .sev-low{background:var(--cyan);} .sev-info{background:var(--text-muted);}
+        .viewer-frame{width:100%;height:520px;border:1px solid var(--border-color);border-radius:8px;background:#000;overflow:hidden;}
+        .viewer-frame iframe{width:100%;height:100%;border:0;background:#0a0f14;}
+        .mono{font-family:'JetBrains Mono',monospace;}
+        .hint{font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.5;}
+        .callout{border-left:3px solid var(--strix);background:rgba(var(--strix-rgb),0.08);padding:12px 14px;border-radius:6px;font-size:12px;line-height:1.6;color:var(--text-secondary);}
+        .callout a{color:var(--strix);text-decoration:none;border-bottom:1px dashed rgba(var(--strix-rgb),0.5);}
+        .callout a:hover{color:#3bc05a;}
+        .toast-container{position:fixed;bottom:24px;right:24px;z-index:9999;display:flex;flex-direction:column;gap:8px;pointer-events:none;}
+        .toast{pointer-events:auto;background:var(--bg-tertiary);color:#fff;border:1px solid var(--border-color);padding:10px 16px;border-radius:6px;font-size:12px;font-family:'JetBrains Mono',monospace;box-shadow:0 4px 12px rgba(0,0,0,0.5);}
+        ::-webkit-scrollbar{width:6px;height:6px;}
+        ::-webkit-scrollbar-track{background:var(--bg-primary);}
+        ::-webkit-scrollbar-thumb{background:var(--border-color);border-radius:3px;}
+        ::-webkit-scrollbar-thumb:hover{background:var(--text-muted);}
+    </style>
+<script src="sfx.js"></script></head>
+<body>
+<div class="bg-grid"></div>
+<button class="mobile-toggle" onclick="toggleSidebar()">☰</button>
+<div class="app-container">
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <div class="logo"><div class="logo-icon">⚡</div>T3MP3ST<span class="version-badge">v1.5</span></div>
+        </div>
+        <div class="api-status-bar" id="apiStatusBar">
+            <div class="api-status-indicator"><span class="api-dot" id="apiDot"></span><span class="api-text" id="apiText">Checking...</span></div>
+            <button class="api-reconnect-btn" id="apiReconnectBtn" onclick="T3MP3ST_API.checkHealth()" title="Reconnect">↻</button>
+        </div>
+        <nav class="nav-section">
+            <div class="nav-label">Main</div>
+            <a class="nav-item" href="index.html"><span class="icon">⚔️</span> War Room</a>
+            <a class="nav-item" href="live-scan.html"><span class="icon">📡</span> Live Scan <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="receipts.html"><span class="icon">🧾</span> Scope Receipts <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span><span class="badge" id="pendingReceiptCount">0</span></a>
+            <a class="nav-item" href="operators.html"><span class="icon">🤖</span> Operatives <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span><span class="badge" id="activeOperatorCount">0</span></a>
+            <a class="nav-item" href="evidence.html"><span class="icon">🔐</span> Evidence Vault <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <div class="nav-label">Ranges</div>
+            <a class="nav-item" href="obsidivm.html"><span class="icon">📈</span> OBSIDIVM <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="ctf.html"><span class="icon">🚩</span> CTF Range <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span><span class="badge" id="ctfActiveCount" style="background:#ff8800;">0</span></a>
+            <div class="nav-label">Toolkit</div>
+            <a class="nav-item" href="arsenal.html"><span class="icon">📡</span> Arsenal <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="cves.html"><span class="icon">⚡</span> CVE Vault <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="osint.html"><span class="icon">🕵️</span> OSINT <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="geospy.html" title="Geospy — image & video geolocation (social engineering lab)"><span class="icon">&#127758;</span> Geospy Lab</a>
+            <a class="nav-item" href="gps.html"><span class="icon">🛰️</span> GPS Map <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="dfir.html"><span class="icon">🛡️</span> DFIR Response <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="strix.html" title="Strix - autonomous AI pentesters (K:\coding\appDev\strix)"><span class="icon">&#129413;</span> Strix <span style="margin-left:auto; font-size:9px; letter-spacing:0.6px;">&#8599;</span></a>
+            <a class="nav-item artex-active active" href="artex.html" title="ARTEX - autonomous pentest engine (K:\coding\appDev\ARTEX)"><span class="icon">&#9876;</span> ARTEX <span style="margin-left:auto; font-size:9px; letter-spacing:0.6px;">&#8599;</span></a>
+            <a class="nav-item" href="search.html" title="Cairn  state-space search over a fact-intent graph"><span class="icon">>�</span> Cairn Search <span style="margin-left:auto; font-size:9px; letter-spacing:0.6px; opacity:0.7;">STATE SEARCH</span></a>
+            <a class="nav-item" href="terminal.html"><span class="icon">💻</span> Terminal <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="configs.html"><span class="icon">💾</span> Config Library <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <div class="nav-label">Command</div>
+            <a class="nav-item" href="general.html"><span class="icon">★</span> Op Admiral <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span><span class="badge" id="generalStatusBadge" style="background:#ff4444;display:none;">LIVE</span></a>
+            <div class="nav-label">System</div>
+            <a class="nav-item" href="self-improve.html"><span class="icon">🧬</span> Self-Improvement <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="settings.html"><span class="icon">⚙️</span> Settings <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+            <a class="nav-item" href="help.html" title="Help and field manual - how to use and configure every tool" style="text-decoration:none;"><span class="icon">&#10067;</span> Help <span style="margin-left:auto; font-size:10px; opacity:0.6;">&#8599;</span></a>
+            <a class="nav-item" href="about.html"><span class="icon">ℹ️</span> About <span style="margin-left:auto; font-size:10px; opacity:0.6;">↗</span></a>
+        </nav>
+        <div class="sidebar-footer">
+            <div class="status-indicator"><div class="status-dot" id="connectionStatus"></div><span id="connectionText">Initializing...</span></div>
+            <div class="theme-switcher" id="themeSwitcher"><span class="ts-label">Theme</span></div>
+        </div>
+    </aside>
+    <main class="main-content">
+        <header class="header">
+            <button class="mobile-toggle" onclick="toggleSidebar()">☰</button>
+            <div class="header-title"><span>&#9876;</span> ARTEX - AUTONOMOUS PENTEST ENGINE <span style="font-size:10px; font-weight:700; opacity:0.55;">SIDECAR :8787</span></div>
+            <div class="header-actions">
+                <span id="egressIpBadge" class="egress-badge egress-loading" onclick="refreshEgressIp(true)" title="Egress IP — click to re-check"><span class="egress-dot"></span><span class="egress-label">IP:</span><span class="egress-ip" id="egressIpValue">…</span></span>
+                <button class="btn btn-ghost" onclick="refreshArtex()" title="Re-probe the ARTEX sidecar">&#8635; REFRESH</button>
+                <button class="btn btn-primary" onclick="openArtexUI()" title="Open the full ARTEX UI">&#9678; OPEN ARTEX UI</button>
+            </div>
+        </header>
+        <div class="page-content">
+            <div class="card" style="border-left:3px solid #ffab40; margin-bottom:14px;">
+                <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:flex-start;">
+                    <div style="flex:1; min-width:280px;">
+                        <h1><span style="color:#ffab40;">ARTEX</span> <span style="font-weight:400; color:var(--text-secondary);">x T3MP3ST</span></h1>
+                        <p style="color:var(--text-secondary); max-width:640px;">Autonomous penetration testing that keeps its receipts. A planner splits a goal into intents, workers run real tools, and every finding stays bound to the assets and HTTP traffic that prove it. Runs as a sidecar (Go + PostgreSQL, docker compose on 127.0.0.1:8787, MITM recorder on :8788) from <span class="mono">K:\coding\appDev\ARTEX</span>.</p>
+                        <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+                            <span class="chip on">&#9670; Goal &rarr; intents &rarr; workers &rarr; write-back</span>
+                            <span class="chip on">&#9670; Asset graph + exploration graph</span>
+                            <span class="chip on">&#9670; MITM traffic evidence</span>
+                            <span class="chip">Approvals &middot; scope gates &middot; budgets</span>
+                        </div>
+                    </div>
+                    <div style="text-align:right; min-width:150px;">
+                        <div class="mono" style="font-size:11px; color:var(--text-muted);">SIDECAR</div>
+                        <div class="mono" style="font-size:26px; font-weight:700; color:#ffab40;" id="axSidecarGlyph">&#9876;</div>
+                        <div class="mono" style="font-size:10px; color:var(--text-muted);" id="axBase">127.0.0.1:8787</div>
+                    </div>
+                </div>
+            </div>
+            <div class="stats-grid">
+                <div class="stat-card"><div class="stat-value" id="axSidecar">&mdash;</div><div class="stat-label">Sidecar</div></div>
+                <div class="stat-card accent"><div class="stat-value" id="axAuth">&mdash;</div><div class="stat-label">Auth</div></div>
+                <div class="stat-card cyan"><div class="stat-value" id="axTasks">&mdash;</div><div class="stat-label">Missions</div></div>
+                <div class="stat-card brass"><div class="stat-value" id="axFindings">&mdash;</div><div class="stat-label">Findings</div></div>
+                <div class="stat-card"><div class="stat-value" id="axPending">&mdash;</div><div class="stat-label">Pending approvals</div></div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:14px;">
+                <div class="card">
+                    <div class="card-head"><div class="card-title">&#128274; CONNECTION</div><span class="chip" id="axConnChip">checking&hellip;</span></div>
+                    <div class="card-body">
+                        <div id="axConnBody" style="font-size:12.5px; color:var(--text-secondary); line-height:1.6;">
+                            Probing the ARTEX sidecar&hellip;
+                        </div>
+                        <div id="axLoginForm" style="display:none; margin-top:12px;">
+                            <div class="field"><label>ARTEX username</label><input id="axUser" value="ARTEX" autocomplete="username"></div>
+                            <div class="field"><label>ARTEX password</label><input id="axPass" type="password" autocomplete="current-password" placeholder="ARTEX admin password"></div>
+                            <div class="hint">The password is forwarded once to the sidecar and never stored; the returned 7-day JWT is held in this browser (localStorage) and sent per request as x-artex-token.</div>
+                            <button class="btn btn-primary" style="margin-top:8px;" onclick="artexLogin()">&#128274; LOG IN TO ARTEX</button>
+                        </div>
+                        <div id="axTokenRow" style="display:none; margin-top:12px;">
+                            <div class="mono" style="font-size:10.5px; color:var(--text-muted);" id="axTokenInfo"></div>
+                            <button class="btn btn-ghost" style="margin-top:8px;" onclick="artexLogout()">&#9940; FORGET TOKEN</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-head"><div class="card-title">&#9878; APPROVALS QUEUE</div><span class="chip" id="axApprovalsChip">&mdash;</span></div>
+                    <div class="card-body">
+                        <div id="axApprovals" style="font-size:12.5px; color:var(--text-secondary);">Log in to load pending approvals.</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top:14px; border-left:3px solid var(--accent);">
+                <div class="card-head"><div class="card-title">&#128640; START MISSION</div><span class="chip">creates + auto-launches in the ARTEX engine</span></div>
+                <div class="card-body">
+                    <div class="field"><label>Mission name <span style="font-weight:400; text-transform:none; color:var(--text-muted);">(optional)</span></label><input id="axMName" placeholder="e.g. External recon - lab range"></div>
+                    <div class="field" style="border:1px solid rgba(255,171,64,0.4); border-radius:8px; padding:10px 12px; background:rgba(255,171,64,0.06);"><label style="color:#ffab40;">&#127760; TARGET ADDRESS <span style="font-weight:400; text-transform:none; color:var(--text-muted);">(dedicated - folded into the mission description for ARTEX scoping)</span></label><input id="axMTarget" placeholder="e.g. 10.0.0.5  �  app.lab.local"></div>
+                    <div class="field"><label>Goal <span style="color:var(--danger);">*</span> <span style="font-weight:400; text-transform:none; color:var(--text-muted);">(what the planner must achieve and prove)</span></label><textarea id="axMGoal" rows="2" placeholder="e.g. Enumerate the attack surface of 10.0.0.5 and prove or rule out the top web vulnerabilities, with captured traffic as evidence"></textarea></div>
+                    <div class="field"><label>Description <span style="font-weight:400; text-transform:none; color:var(--text-muted);">(scope, constraints, credentials context)</span></label><textarea id="axMDesc" rows="2" placeholder="e.g. Lab range only. Stay inside 10.0.0.0/24. Noise profile balanced."></textarea></div>
+                    <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
+                        <div class="field" style="max-width:180px;"><label>Timeout (seconds, 0 = none)</label><input id="axMTimeout" value="0"></div>
+                        <button class="btn btn-primary" style="margin-bottom:2px;" onclick="startArtexMission()">&#128640; START MISSION</button>
+                        <span class="hint" style="flex:1;">The planner splits the goal into intents, workers execute them with real tools, and every action passes ARTEX's approval gates. Manage the full lifecycle in the embedded console below.</span>
+                    </div>
+                    <div id="axMissionResult" style="margin-top:10px;"></div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top:14px;">
+                <div class="card-head"><div class="card-title">&#127919; MISSIONS</div><span class="chip" id="axTasksChip">&mdash;</span></div>
+                <div class="card-body">
+                    <div id="axTasks" style="font-size:12.5px; color:var(--text-secondary);">Log in to load missions.</div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top:14px;">
+                <div class="card-head"><div class="card-title">&#128161; FINDINGS</div>
+                    <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+                        <span class="chip" id="axFindingsChip">&mdash;</span>
+                        <button class="btn btn-ghost" style="padding:6px 10px; font-size:10px;" onclick="artexIngest()" title="Push ARTEX findings into the T3MP3ST evidence vault">&#11014; INGEST ALL TO VAULT</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div id="axFindingsList" style="font-size:12.5px; color:var(--text-secondary);">Log in to load findings.</div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top:14px; border-left:3px solid #26c6da;">
+                <div class="card-head"><div class="card-title">&#129302; NATIVE ENGINE PORT  RUNS INSIDE T3MP3ST, NO SIDECAR NEEDED</div><span class="chip" id="axNativeChip">&mdash;</span></div>
+                <div class="card-body">
+                    <div class="hint" style="margin-bottom:10px;">ARTEX's tech transferred into this app as TypeScript (<span class="mono">src/artex-engine/</span>): the planner decomposes your goal into one-tool intents, workers execute them through the arsenal with ARTEX's untrusted-output boundary, budget + noise governors and the approval gate; findings land with proof-of-evidence in the exploration graph and the evidence vault. Needs only the LLM key  works even when the Go sidecar is down.</div>
+                    <div class="field" style="border:1px solid rgba(255,171,64,0.4); border-radius:8px; padding:10px 12px; background:rgba(255,171,64,0.06);"><label style="color:#ffab40;">&#127760; TARGET ADDRESS <span style="font-weight:400; text-transform:none; color:var(--text-muted);">(dedicated - the planner aims every intent here)</span></label><input id="axNTarget" placeholder="e.g. 10.0.0.5  �  http://10.0.0.5:8080  �  lab.corp"></div>
+                    <div class="field"><label>Goal <span style="color:var(--danger);">*</span></label><textarea id="axNGoal" rows="2" placeholder="e.g. Fingerprint the web service on 127.0.0.1:8096 and report any version disclosure"></textarea></div>
+                    <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
+                        <div class="field" style="max-width:220px;"><label>Scope note</label><input id="axNScope" placeholder="lab only / 10.0.0.0/24"></div>
+                        <div class="field" style="max-width:120px;"><label>Max intents</label><input id="axNMax" value="6"></div>
+                        <button class="btn btn-primary" style="margin-bottom:2px;" onclick="nativeStart()">&#129302; RUN NATIVE MISSION</button>
+                    </div>
+                    <div id="axNativeOut" style="margin-top:12px; font-size:12px; color:var(--text-secondary);">No native mission running.</div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top:14px;">
+                <div class="card-head"><div class="card-title">&#9876; THE ORIGINAL ARTEX CONSOLE  EMBEDDED</div>
+                    <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+                        <button class="btn btn-ghost" style="padding:5px 10px; font-size:10px;" onclick="document.getElementById('axOriginalWrap').style.display='block'; this.textContent='&#9650; COLLAPSE';" title="Expand the embedded console">&#9650; EXPAND</button>
+                        <a class="btn btn-ghost" style="padding:5px 10px; font-size:10px; text-decoration:none;" href="http://127.0.0.1:8787/" target="_blank" rel="noopener">STANDALONE &#8599;</a>
+                    </div>
+                </div>
+                <div class="card-body" id="axOriginalWrap" style="display:none; padding:0;">
+                    <iframe id="axOriginal" src="http://127.0.0.1:8787/" title="ARTEX original console" style="width:100%; height:860px; border:0; display:block; background:#0b0f14;"></iframe>
+                </div>
+                <div class="hint" style="padding:8px 14px;">This is the REAL ARTEX console  the planner view, exploration graph, traffic evidence, asset graph and skill editor, served by the sidecar itself (framed with the sidecar's own approval, so nothing is re-hosted or reimplemented). Log in inside the frame if it asks; mission creation there and via START MISSION above hit the same engine.</div>
+            </div>
+
+            <div class="hint" style="margin-top:14px;">START MISSION and the embedded console both drive the same engine. This page additionally surfaces the operator decisions that matter across it: approvals, findings and vault ingest.</div>
+        </div>
+<script>
+function escapeHtml(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'); }
+function getApiBase(){
+    if(window.T3MP3ST_API && window.T3MP3ST_API.baseUrl) return window.T3MP3ST_API.baseUrl;
+    const isLocal = location.hostname==='localhost'||location.hostname==='127.0.0.1';
+    return isLocal ? (location.port==='3333' ? '' : 'http://'+location.hostname+':3333') : '';
+}
+function toggleSidebar(){ const s=document.getElementById('sidebar'); if(s) s.classList.toggle('open'); }
+const THEMES=[{id:'storm',label:'Storm',accent:'#2fffd2'},{id:'ember',label:'Ember',accent:'#ffab40'},{id:'crimson',label:'Crimson',accent:'#ff5470'},{id:'void',label:'Void',accent:'#b57bff'}];
+const t3mpTheme={ apply(id){
+    if(id==='storm') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme',id);
+    try{localStorage.setItem('t3mp3st_theme',id);}catch(e){}
+    document.querySelectorAll('.theme-swatch').forEach(s=>s.classList.toggle('active',s.dataset.theme===id));
+}, init(){
+    const host=document.getElementById('themeSwitcher');
+    if(host && !host.dataset.built){ host.dataset.built='1'; THEMES.forEach(t=>{ const b=document.createElement('button'); b.type='button'; b.className='theme-swatch'; b.dataset.theme=t.id; b.title=t.label+' theme'; b.setAttribute('aria-label',t.label+' theme'); b.style.background=t.accent; b.style.color=t.accent; b.addEventListener('click',()=>this.apply(t.id)); host.appendChild(b); }); }
+    const saved=localStorage.getItem('t3mp3st_theme')||'storm'; this.apply(saved);
+}};
+window.t3mpTheme=t3mpTheme;
+const T3MP3ST_API={
+    _isLocal: location.hostname==='localhost'||location.hostname==='127.0.0.1',
+    _hasCustomUrl: !!localStorage.getItem('t3mp3st_api_url'),
+    baseUrl: localStorage.getItem('t3mp3st_api_url') || (location.hostname==='localhost'||location.hostname==='127.0.0.1' ? `http://${location.hostname}:3333` : ''),
+    connected:false, llmAvailable:false, serverLLM:null,
+    async checkHealth(){
+        const dot=document.getElementById('apiDot'), text=document.getElementById('apiText');
+        const connDot=document.getElementById('connectionStatus'), connText=document.getElementById('connectionText');
+        if(!this.baseUrl){
+            this.connected=false; this.llmAvailable=false;
+            if(dot&&text){ dot.className='api-dot'; dot.style.background='#ffaa00'; dot.style.boxShadow='0 0 8px #ffaa00'; text.className='api-text'; text.style.color='#ffaa00'; text.textContent='Standalone Mode'; }
+            if(connDot&&connText){ connDot.className='status-dot'; connText.textContent='Standalone Mode'; }
+            return {status:'standalone'};
+        }
+        try{
+            const c=new AbortController(); const t=setTimeout(()=>c.abort(),5000);
+            const res=await fetch(`${this.baseUrl}/api/health`,{signal:c.signal}); clearTimeout(t);
+            const data=await res.json();
+            this.connected=data.status==='operational';
+            this.llmAvailable=data.llm==='connected' || !!(data.llm && data.llm.connected);
+            this.serverLLM=data.llm && typeof data.llm==='object' ? data.llm : null;
+            if(dot&&text){
+                dot.className='api-dot'; dot.style.cssText=''; text.className='api-text'; text.style.cssText='';
+                if(this.llmAvailable){ dot.classList.add('llm-ready'); text.classList.add('llm-ready'); text.textContent='API + LLM Ready'; }
+                else if(this.connected){ dot.classList.add('connected'); text.classList.add('connected'); text.textContent='API Connected'; }
+            }
+            if(connDot&&connText){ connDot.className='status-dot'; connText.textContent=this.llmAvailable?'Operational · LLM Ready':(this.connected?'Operational':'API Connected'); }
+            return data;
+        }catch(e){
+            this.connected=false; this.llmAvailable=false;
+            if(!this._isLocal && !this._hasCustomUrl){
+                this.baseUrl='';
+                if(dot&&text){ dot.className='api-dot'; dot.style.background='#ffaa00'; dot.style.boxShadow='0 0 8px #ffaa00'; text.className='api-text'; text.style.color='#ffaa00'; text.textContent='Standalone Mode'; }
+            }else if(dot&&text){ dot.className='api-dot disconnected'; text.className='api-text'; text.style.color='#ff4444'; text.textContent='API Offline'; }
+            if(connDot&&connText){ connDot.className='status-dot offline'; connText.textContent='Disconnected'; }
+            return null;
+        }
+    }
+};
+window.T3MP3ST_API=T3MP3ST_API;
+async function refreshEgressIp(force){
+    const badge=document.getElementById('egressIpBadge'), val=document.getElementById('egressIpValue');
+    if(!badge||!val) return;
+    const label=badge.querySelector('.egress-label');
+    try{
+        const res=await fetch(`${getApiBase()}/api/net/ip${force?'?force=1':''}`);
+        if(!res.ok) throw new Error('HTTP '+res.status);
+        const d=await res.json(); window._lastEgressCheck=d;
+        const ip=(d.exit&&d.exit.ip)?d.exit.ip:'—';
+        badge.className='egress-badge';
+        if(d.leak){
+            badge.classList.add('egress-leak');
+            if(label) label.textContent=d.proxyEnabled?'LEAK:':'IP:';
+            val.textContent=ip;
+            badge.title=d.proxyEnabled ? `⚠ LEAK: exit IP equals your real IP (${ip}). SOCKS5 proxy configured but NOT changing egress.` : `⚠ No proxy: test traffic leaves from your real IP (${ip}).`;
+        }else{
+            badge.classList.add('egress-proxied');
+            if(label) label.textContent='IP:'; val.textContent=ip;
+            const cc=(d.exit&&d.exit.country)?` · ${d.exit.country}`:'';
+            const via=(d.proxy&&d.proxy.url)?d.proxy.url:'SOCKS5';
+            badge.title=`Proxied egress via ${via}${cc}. Real IP hidden.`;
+        }
+    }catch(e){
+        badge.className='egress-badge egress-error';
+        if(label) label.textContent='IP:'; val.textContent='n/a';
+        badge.title='Egress IP check failed: '+((e&&e.message)?e.message:e);
+    }
+}
+function toast(msg){
+    const c=document.getElementById('toastContainer')||(function(){ const el=document.createElement('div'); el.id='toastContainer'; el.className='toast-container'; document.body.appendChild(el); return el; })();
+    const t=document.createElement('div'); t.className='toast'; t.style.cssText='background:var(--bg-tertiary);color:#fff;border:1px solid var(--border-color);padding:10px 16px;border-radius:6px;margin-top:8px;font-size:12px;font-family:"JetBrains Mono",monospace;box-shadow:0 4px 12px rgba(0,0,0,0.5);'; t.innerText=msg; c.appendChild(t); setTimeout(()=>t.remove(),4000);
+}
+// ARTEX integration - sidecar proxy (T3MP3ST /api/artex/*). The sidecar is
+// never faked: reachable:false and auth states are measured, not assumed.
+const AX_TOKEN_KEY='t3mp3st_artex_token';
+const AX_BASE='http://127.0.0.1:8787';
+function axToken(){ try{ return localStorage.getItem(AX_TOKEN_KEY)||''; }catch(e){ return ''; } }
+function axHeaders(){ const t=axToken(); return t?{'x-artex-token':t}:{}; }
+function openArtexUI(){ window.open(AX_BASE+'/','_blank','noopener'); }
+function axSevChip(sev){
+  const s=String(sev||'').toLowerCase();
+  const m={critical:'var(--danger)',high:'#ff7043',medium:'#ffab40',low:'#26c6da'};
+  const c=m[s]||'var(--text-muted)';
+  return '<span style="display:inline-block; padding:1px 8px; border-radius:10px; font-size:9.5px; font-weight:700; letter-spacing:0.5px; background:'+c+'22; color:'+c+'; border:1px solid '+c+'55;">'+escapeHtml(s.toUpperCase()||'-')+'</span>';
+}
+async function artexApi(path, opts){
+  const r=await fetch(getApiBase()+'/api/artex/'+path, Object.assign({headers:Object.assign({'Content-Type':'application/json'},axHeaders())},opts||{}));
+  let j=null; try{ j=await r.json(); }catch(e){ j={ok:false,error:'non-JSON answer (HTTP '+r.status+')'}; }
+  return j;
+}
+async function refreshArtex(){
+  const st=await artexApi('status');
+  const side=document.getElementById('axSidecar'), auth=document.getElementById('axAuth'),
+        tasks=document.getElementById('axTasks'), finds=document.getElementById('axFindings'),
+        pend=document.getElementById('axPending'), chip=document.getElementById('axConnChip'),
+        body=document.getElementById('axConnBody');
+  if(!st){ body.textContent='Status probe failed - no answer from the T3MP3ST API.'; return; }
+  if(st.reachable===false){
+    side.textContent='DOWN'; side.style.color='var(--danger)';
+    auth.textContent='-'; tasks.textContent='-'; finds.textContent='-'; pend.textContent='-';
+    chip.textContent='sidecar down'; chip.className='chip off';
+    body.innerHTML='<span style="color:var(--danger);">ARTEX sidecar is not answering.</span> '+escapeHtml(st.error||'')+'<br><span class="hint">Start Docker Desktop, then <span class="mono">docker compose up -d</span> in K:\coding\appDev\ARTEX. The sidecar auto-starts with Docker.</span>';
+    document.getElementById('axLoginForm').style.display='none';
+    return;
+  }
+  side.textContent='UP'; side.style.color='var(--accent)';
+  chip.textContent='sidecar up'; chip.className='chip on';
+  if(st.auth!=='ok'){
+    auth.textContent=st.auth.toUpperCase(); auth.style.color='var(--danger)';
+    tasks.textContent='-'; finds.textContent='-'; pend.textContent='-';
+    const loginForm=document.getElementById('axLoginForm'), tokenRow=document.getElementById('axTokenRow');
+    if(axToken()){
+      tokenRow.style.display='block'; loginForm.style.display='none';
+      body.innerHTML='<span style="color:var(--danger);">Token present but ARTEX rejected it</span> ('+escapeHtml(st.auth)+') - it likely expired (7-day JWT). Log in again.';
+      document.getElementById('axTokenInfo').textContent='stored token: '+axToken().slice(0,18)+'... (rejected)';
+      loginForm.style.display='block';
+    } else {
+      tokenRow.style.display='none'; loginForm.style.display='block';
+      body.innerHTML='Sidecar is up and initialized'+(st.initialized===true?'':' (NOT initialized - the setup token is still pending)')+'. Log in with the ARTEX admin password to pull missions, findings and approvals.';
+    }
+    return;
+  }
+  auth.textContent='OK'; auth.style.color='var(--accent)';
+  const c=st.counts||{};
+  tasks.textContent=String(c.tasks??'-'); finds.textContent=String(c.findings??'-'); pend.textContent=String(c.pendingApprovals??'-');
+  document.getElementById('axTokenRow').style.display='block';
+  document.getElementById('axLoginForm').style.display='none';
+  document.getElementById('axTokenInfo').textContent='logged in - token '+axToken().slice(0,18)+'... (7-day JWT, held in this browser only)';
+  loadArtexTasks(); loadArtexFindings(); loadArtexApprovals();
+}
+async function artexLogin(){
+  const user=document.getElementById('axUser').value.trim()||'ARTEX';
+  const pass=document.getElementById('axPass').value;
+  if(!pass){ alert('ARTEX password required'); return; }
+  const r=await fetch(getApiBase()+'/api/artex/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:user,password:pass})});
+  let j=null; try{ j=await r.json(); }catch(e){ j={ok:false,error:'non-JSON answer'}; }
+  if(j&&j.ok&&j.token){ try{ localStorage.setItem(AX_TOKEN_KEY,j.token); }catch(e){} document.getElementById('axPass').value=''; refreshArtex(); }
+  else alert('ARTEX login failed: '+((j&&j.error)||('HTTP '+r.status)));
+}
+function artexLogout(){ try{ localStorage.removeItem(AX_TOKEN_KEY); }catch(e){} refreshArtex(); }
+async function startArtexMission(){
+  const name=document.getElementById('axMName').value.trim();
+  const mTarget=document.getElementById('axMTarget').value.trim();
+  if(!mTarget){ alert('TARGET ADDRESS is required.'); return; }
+  const goal=document.getElementById('axMGoal').value.trim();
+  const desc=document.getElementById('axMDesc').value.trim();
+  const timeout=Number(document.getElementById('axMTimeout').value)||0;
+  const out=document.getElementById('axMissionResult');
+  if(!goal){ alert('A goal is required - what should the planner achieve and prove?'); return; }
+  if(!confirm('START MISSION in the ARTEX engine?\n\nGoal: '+goal+'\n\nThe planner will begin decomposing this goal and dispatching worker intents (running real tools) immediately.')) return;
+  out.innerHTML='<span class="hint">Starting mission...</span>';
+  const r=await artexApi('missions',{method:'POST',body:JSON.stringify({name:name,goal:goal,description:(mTarget?('Target: '+mTarget+'. '):'')+desc,timeout_seconds:timeout})});
+  if(!r||!r.ok){ out.innerHTML='<span style="color:var(--danger);">Mission failed: '+escapeHtml((r&&r.error)||'no answer')+'</span>'; return; }
+  const m=r.mission||{};
+  out.innerHTML='<span style="color:var(--accent);">MISSION STARTED</span> <span class="mono" style="font-size:10px; color:var(--text-muted);">#'+escapeHtml(String(m.id??'?'))+'</span> - the planner is decomposing the goal in the background. Watch it live in the embedded console below.';
+  loadArtexTasks(); loadArtexApprovals();
+}
+async function artexControl(id, action){
+  if(!confirm((action==='pause'?'PAUSE':'RESUME')+' mission '+id+'?')) return;
+  const r=await artexApi('missions/control',{method:'POST',body:JSON.stringify({id:id,action:action})});
+  if(!r||!r.ok){ alert((action==='pause'?'Pause':'Resume')+' failed: '+((r&&r.error)||'no answer')); return; }
+  loadArtexTasks();
+}
+function axStatusChip(st){
+  const s=String(st||'').toLowerCase();
+  const m={running:['var(--accent)','on'],done:['#26c6da','on'],created:['var(--text-muted)',''],paused:['#ffab40','on'],failed:['var(--danger)','off'],timeout:['var(--danger)','off']};
+  const hit=m[s]||['var(--text-muted)',''];
+  return '<span class="chip '+hit[1]+'" style="'+(s==='running'?'':'background:'+hit[0]+'22; color:'+hit[0]+'; border-color:'+hit[0]+'55;')+'>"+'+escapeHtml(s.toUpperCase())+'</span>';
+}
+async function loadArtexTasks(){
+  const host=document.getElementById('axTasks'); const chip=document.getElementById('axTasksChip');
+  const r=await artexApi('tasks');
+  if(!r||!r.ok||!Array.isArray(r.tasks)){ host.textContent='Missions unavailable: '+escapeHtml((r&&r.error)||'no answer'); chip.textContent='?'; return; }
+  chip.textContent=r.tasks.length+' mission'+(r.tasks.length===1?'':'s');
+  if(!r.tasks.length){ host.textContent='No missions yet - START MISSION above. A mission is a goal the planner splits into intents that workers execute with real tools.'; return; }
+  host.innerHTML=r.tasks.slice(0,25).map(t=>{
+    const id=escapeHtml(String(t.id??''));
+    const goal=escapeHtml(String(t.goal||t.description||'(no goal text)').slice(0,180));
+    const st=String(t.status||'').toLowerCase();
+    const ctl= st==='running' ? '<button class="btn btn-ghost" style="padding:4px 9px; font-size:9.5px;" onclick="artexControl(\''+id+'\',\'pause\')">&#10074;&#10074; PAUSE</button>' : (st==='paused' ? '<button class="btn btn-primary" style="padding:4px 9px; font-size:9.5px;" onclick="artexControl(\''+id+'\',\'resume\')">&#9654; RESUME</button>' : '');
+    return '<div style="padding:9px 0; border-bottom:1px solid var(--border-color);">' +
+      '<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">'+axStatusChip(t.status)+
+      '<span class="mono" style="font-size:10px; color:var(--text-muted);">#'+id+'</span>'+
+      '<span style="flex:1; min-width:200px;">'+goal+'</span>'+
+      ctl+
+      '<button class="btn btn-ghost" style="padding:4px 9px; font-size:9.5px;" onclick="artexIngest(\''+id+'\')">&#11014; INGEST</button></div>'+
+      '</div>';
+  }).join('');
+  if(r.tasks.length>25) host.innerHTML+='<div class="hint" style="margin-top:8px;">showing first 25 of '+r.tasks.length+'</div>';
+}
+async function loadArtexFindings(){
+  const host=document.getElementById('axFindingsList'); const chip=document.getElementById('axFindingsChip');
+  const r=await artexApi('findings');
+  if(!r||!r.ok){ host.textContent='Findings unavailable: '+escapeHtml((r&&r.error)||'no answer'); chip.textContent='?'; return; }
+  const list=Array.isArray(r.findings)?r.findings:(Array.isArray(r.findings&&r.findings.items)?r.findings.items:[]);
+  chip.textContent=list.length+' finding'+(list.length===1?'':'s');
+  if(!list.length){ host.textContent='No findings yet - findings appear here as workers prove them, each bound to the assets and traffic that justify it.'; return; }
+  host.innerHTML=list.slice(0,30).map(f=>{
+    const name=escapeHtml(String(f.name||f.vulnclass||'finding').slice(0,120));
+    const vc=escapeHtml(String(f.vulnclass||''));
+    const sum=escapeHtml(String(f.summary||'').slice(0,240));
+    const ev=escapeHtml(String(f.evidence||'').slice(0,400));
+    const fid=escapeHtml(String(f.id||''));
+    return '<div style="padding:9px 0; border-bottom:1px solid var(--border-color);">' +
+      '<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">'+axSevChip(f.severity)+
+      '<strong>'+name+'</strong>'+
+      (vc?'<span class="mono" style="font-size:10px; color:var(--text-muted);">'+vc+'</span>':'')+
+      axStatusChip(f.verification_status||f.status)+'</div>'+
+      (sum?'<div style="margin-top:5px; color:var(--text-secondary);">'+sum+'</div>':'')+
+      (ev?'<details style="margin-top:6px;"><summary class="mono" style="font-size:10px; color:var(--text-muted); cursor:pointer;">EVIDENCE</summary><pre class="mono" style="font-size:10px; white-space:pre-wrap; background:var(--bg-tertiary); padding:8px; border-radius:6px; margin-top:5px;">'+ev+'</pre></details>':'')+
+      '</div>';
+  }).join('');
+  if(list.length>30) host.innerHTML+='<div class="hint" style="margin-top:8px;">showing first 30 of '+list.length+'</div>';
+}
+async function loadArtexApprovals(){
+  const host=document.getElementById('axApprovals'); const chip=document.getElementById('axApprovalsChip');
+  const r=await artexApi('approvals');
+  if(!r||!r.ok){ host.textContent='Approvals unavailable: '+escapeHtml((r&&r.error)||'no answer'); chip.textContent='?'; return; }
+  const list=Array.isArray(r.pending)?r.pending:[];
+  chip.textContent=list.length+' pending';
+  if(!list.length){ host.textContent='Nothing pending - worker tool calls are running under the current scope rules and budgets.'; return; }
+  host.innerHTML=list.slice(0,20).map(p=>{
+    const pid=escapeHtml(String(p.id||p.request_id||''));
+    const desc=escapeHtml(String(p.description||p.command||p.summary||JSON.stringify(p).slice(0,160)).slice(0,200));
+    return '<div style="padding:9px 0; border-bottom:1px solid var(--border-color);">' +
+      '<div class="mono" style="font-size:10px; color:var(--text-muted);">'+pid+'</div>'+
+      '<div style="margin:5px 0;">'+desc+'</div>'+
+      '<div style="display:flex; gap:8px;">'+
+      '<button class="btn btn-primary" style="padding:4px 12px; font-size:10px;" onclick="artexDecide(\''+pid+'\',\'allowed\')">ALLOW</button>'+
+      '<button class="btn btn-ghost" style="padding:4px 12px; font-size:10px;" onclick="artexDecide(\''+pid+'\',\'denied\')">DENY</button></div></div>';
+  }).join('');
+}
+async function artexDecide(id, decision){
+  if(!confirm((decision==='allowed'?'ALLOW':'DENY')+' ARTEX action '+id+'?')) return;
+  const r=await artexApi('approvals/decide',{method:'POST',body:JSON.stringify({id:id,decision:decision})});
+  if(!r||!r.ok){ alert('Decision failed: '+((r&&r.error)||'no answer')); return; }
+  loadArtexApprovals(); refreshArtex();
+}
+async function artexIngest(taskId){
+  const body=taskId?{task:taskId}:{};
+  const r=await artexApi('ingest',{method:'POST',body:JSON.stringify(body)});
+  if(!r||!r.ok){ alert('Ingest failed: '+((r&&r.error)||'no answer')); return; }
+  alert('Ingested '+r.ingested+' finding(s)'+(taskId?' from mission '+taskId:'')+' into the T3MP3ST evidence vault.'+(r.message?(' '+r.message):''));
+}
+//    NATIVE ENGINE PORT (src/artex-engine/)  no sidecar dependency   
+let axNativeId=null; let axNativePoll=null;
+async function nativeStart(){
+  const target=document.getElementById('axNTarget').value.trim();
+  const goal=document.getElementById('axNGoal').value.trim();
+  if(!target){ alert('TARGET ADDRESS is required - where should the engine operate?'); return; }
+  if(!goal){ alert('A goal is required - what should the engine achieve and prove?'); return; }
+  const scope=document.getElementById('axNScope').value.trim();
+  const maxIntents=Number(document.getElementById('axNMax').value)||6;
+  const r=await fetch(getApiBase()+'/api/artex-engine/mission/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:target,goal:goal,scope:scope,maxIntents:maxIntents,budgetMs:180000})});
+  let j=null; try{ j=await r.json(); }catch(e){ j={error:'non-JSON answer'}; }
+  if(!r.ok||j.error){ alert('Native mission refused: '+(j.error||('HTTP '+r.status))); return; }
+  axNativeId=j.id; document.getElementById('axNativeChip').textContent='running'; document.getElementById('axNativeChip').className='chip on';
+  if(j.note) document.getElementById('axNativeOut').innerHTML='<span class="hint">'+escapeHtml(j.note)+'</span>';
+  if(axNativePoll) clearInterval(axNativePoll);
+  axNativePoll=setInterval(nativeStatus, 2500); nativeStatus();
+}
+async function nativeStatus(){
+  if(!axNativeId) return;
+  const r=await fetch(getApiBase()+'/api/artex-engine/mission?id='+encodeURIComponent(axNativeId));
+  let j=null; try{ j=await r.json(); }catch(e){ return; }
+  if(!j||!j.ok) return;
+  const m=j.mission;
+  const chip=document.getElementById('axNativeChip');
+  chip.textContent=m.status; chip.className='chip '+(m.status==='running'?'on':(m.status==='done'?'on':'off'));
+  const axIntColor={done:'var(--accent)',awaiting_approval:'#ffab40',failed:'var(--danger)',running:'#26c6da'};
+  const intents=(m.intents||[]).map(i=>{ const c=axIntColor[i.status]||'var(--text-muted)'; return '<span style="display:inline-block; padding:1px 8px; margin:2px 3px; border-radius:10px; font-size:9.5px; background:var(--bg-tertiary); color:'+c+'; border:1px solid var(--border-color);">'+escapeHtml(i.tool)+':'+escapeHtml(i.status)+'</span>'; }).join('');
+  const findings=(m.findings||[]).map(f=>'<div style="padding:5px 0; border-bottom:1px solid var(--border-color);"><strong>'+escapeHtml(f.name)+'</strong> '+axSevChip(f.severity)+' <span class="mono" style="font-size:9.5px; color:var(--text-muted);">PoE'+f.poeLevel+'</span><div style="color:var(--text-muted); font-size:11px;">'+escapeHtml((f.summary||'').slice(0,160))+'</div></div>').join('') || '<span class="hint">No findings yet.</span>';
+  document.getElementById('axNativeOut').innerHTML=
+    '<div class="mono" style="font-size:10px; color:var(--text-muted);">'+escapeHtml(m.id)+' � planner round '+m.plannerRounds+' � '+(m.intents||[]).length+' intents � '+(m.findings||[]).length+' findings � '+(m.assets||[]).length+' assets</div>'+
+    '<div style="margin:6px 0;">'+intents+'</div>'+
+    '<div style="font-size:11px; color:var(--text-secondary); margin-bottom:6px;">EXPLORATION: '+(m.exploration||[]).length+' nodes � '+(m.edges||[]).length+' edges</div>'+
+    findings;
+  if(m.status!=='running'){ clearInterval(axNativePoll); axNativePoll=null; }
+}
+refreshArtex();
+setInterval(refreshArtex, 30000);
+</script>
+<script src="embed.js"></script>
+</body>
+</html>
