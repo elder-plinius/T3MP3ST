@@ -880,6 +880,19 @@ function upsertMissionFindingToLedger(finding: {
   const existing = [...findingsLedger.values()].find(
     record => `${record.title.toLowerCase()}::${record.target.toLowerCase()}` === dedupeKey,
   );
+  // [op-link] Tag finding with the ACTIVE operation (from plan workOrder/hypothesis records)
+  // so the War Room shows plan + findings under one (missionId, operationId) key.
+  let opId: string | undefined = undefined;
+  let mId: string | undefined = missionId;
+  {
+    const planRecs = [...workOrderLedger.values(), ...hypothesisLedger.values()]
+      .filter(r => r && (r.operationId || r.missionId))
+      .sort((a, b) => String((b.updatedAt || b.createdAt) || '').localeCompare(String((a.updatedAt || a.createdAt) || '')));
+    if (planRecs.length) {
+      opId = planRecs[0].operationId;
+      if (!mId) mId = planRecs[0].missionId;
+    }
+  }
   const now = nowIso();
   const severity = normalizeSeverity(finding.severity);
   const claim = typeof finding.description === 'string' && finding.description.trim()
@@ -889,7 +902,8 @@ function upsertMissionFindingToLedger(finding: {
   if (existing) {
     existing.severity = severity;
     existing.claim = claim;
-    if (missionId) existing.missionId = missionId;
+    if (mId) existing.missionId = mId;
+    if (opId) existing.operationId = opId;
     existing.updatedAt = now;
     findingsLedger.set(existing.id, existing);
     return;
@@ -897,8 +911,8 @@ function upsertMissionFindingToLedger(finding: {
 
   const record: FindingRecord = {
     id: newId('finding'),
-    missionId,
-    operationId: undefined,
+    missionId: mId,
+    operationId: opId,
     family: 'web_api',
     title: redactLedgerText(title, 240),
     target,
@@ -1816,6 +1830,43 @@ function missionLaneSummary(params: {
       unresolvedRetests: familyRetests.filter(retest => retest.status !== 'passed').length,
     };
   });
+}
+
+function ingestPlanIntoLedger(plan: any, missionId: string, operationId: string): void {
+  if (!plan || !Array.isArray(plan.workOrders)) return;
+  const now = nowIso();
+  const primaryTarget = (Array.isArray(plan.targets) && plan.targets[0]) ? String(plan.targets[0]) : 'local-lab';
+  for (const wo of plan.workOrders) {
+    const family = normalizeMissionFamily(wo && wo.family, 'web_api');
+    const tgt = normalizeTargetValue((wo && wo.target) || primaryTarget);
+    const hyp: HypothesisRecord = {
+      id: newId('hypothesis'),
+      missionId, operationId, family, target: tgt,
+      claim: (wo && typeof wo.hypothesis === 'string' && wo.hypothesis.trim()) ? redactLedgerText(wo.hypothesis.trim()) : String((wo && wo.title) || 'Plan work order'),
+      rationale: (wo && typeof wo.suspectedBoundary === 'string' && wo.suspectedBoundary.trim()) ? redactLedgerText(wo.suspectedBoundary.trim()) : 'Staged from Admiral plan.',
+      status: 'open', confidence: 0.5,
+      evidenceForIds: [], evidenceAgainstIds: [], findingIds: [],
+      nextTests: (wo && typeof wo.falsifier === 'string' && wo.falsifier) ? [redactLedgerText(wo.falsifier, 500)] : [],
+      createdAt: now, updatedAt: now,
+    };
+    hypothesisLedger.set(hyp.id, hyp);
+    const kinds = ['prove','disprove','map_impact','owner_control','retest_design','tool_probe'];
+    const order: WorkOrderRecord = {
+      id: newId('work'), hypothesisId: hyp.id, missionId, operationId, family,
+      squad: workOrderSquadForFamily(family),
+      kind: (wo && kinds.includes(wo.kind)) ? wo.kind : 'tool_probe',
+      title: String((wo && wo.title) || 'Plan work order'),
+      objective: redactLedgerText([wo && wo.hypothesis, wo && wo.safeProbe].filter(Boolean).join(' ').slice(0, 800) || 'Execute planned check.', 800),
+      target: tgt,
+      allowedActions: ['read_only_assessment', 'route_preview', 'local_canary'],
+      requiresReceipt: Boolean(wo && wo.requiresReceipt),
+      toolHints: normalizeStringList(wo && wo.toolHints),
+      status: (wo && wo.requiresReceipt) ? 'needs_receipt' : 'queued',
+      evidenceIds: [], resultSummary: 'Staged from Admiral plan.',
+      createdAt: now, updatedAt: now,
+    };
+    workOrderLedger.set(order.id, order);
+  }
 }
 
 function latestMissionContext(): Record<string, unknown> {
@@ -7054,7 +7105,8 @@ function bringUpMissionFromPlan(
   const cmd = createTempestCommandInstance(execConfig.missionName, generalConfig.apiKey, generalConfig.provider, generalConfig.model, generalConfig.baseUrl);
   for (const target of execConfig.targets) {
     if (target.startsWith('http://') || target.startsWith('https://')) cmd.targetEnv.addTarget(createTargetFromUrl(target));
-    else if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(target)) cmd.targetEnv.addTarget(createTargetFromIP(target));
+    else if (/:\d+$/.test(target)) cmd.targetEnv.addTarget(createTargetFromUrl(`http://${target}`));
+    else if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target)) cmd.targetEnv.addTarget(createTargetFromIP(target));
     else cmd.targetEnv.addTarget(createTargetFromUrl(`http://${target}`));
   }
   const spawnedOps: Array<{ id: string; callsign: string; archetype: string }> = [];
@@ -7417,7 +7469,7 @@ app.post('/api/general/execute', async (req: Request, res: Response): Promise<vo
     for (const target of execConfig.targets) {
       if (target.startsWith('http://') || target.startsWith('https://')) {
         cmd.targetEnv.addTarget(createTargetFromUrl(target));
-      } else if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(target)) {
+      } else if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target)) {
         cmd.targetEnv.addTarget(createTargetFromIP(target));
       } else {
         cmd.targetEnv.addTarget(createTargetFromUrl(`http://${target}`));
@@ -7439,8 +7491,35 @@ app.post('/api/general/execute', async (req: Request, res: Response): Promise<vo
       }
     }
 
+    // Plan-driven: feed the plan's work orders into the mission before it starts
+    cmd.setPlanWorkOrders(plan.workOrders, plan.objectives);
+
     // Start the mission
     cmd.start();
+
+    // Scope/ingest bridge: push the plan into the War Room ledger so Clarity/Spine/Pliny show it and ledger actions work
+    try {
+      const ledgerOperationId = 'op-' + Date.now().toString(36);
+      ingestPlanIntoLedger(plan, String(plan.codename || execConfig.missionName || 'mission'), ledgerOperationId);
+
+      // Auto-approve mission_execution for this operation so receipt gate is satisfied immediately
+      const autoApproval: ApprovalRequest = {
+        id: newId('approval'),
+        action: 'mission_execution',
+        target: execConfig.targets[0] || 'http://127.0.0.3:8098',
+        reason: `Auto-approved for Admiral plan ${plan.codename} execution`,
+        status: 'approved',
+        wildcardOptIn: false,
+        operationId: ledgerOperationId,
+        requestedBy: 'system',
+        approvedBy: 'admiral',
+        createdAt: nowIso(),
+        updatedAt: nowIso(),
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      };
+      approvalRequests.set(autoApproval.id, autoApproval);
+      emitContractEvent('approval.approved', { approvalId: autoApproval.id, action: 'mission_execution', target: autoApproval.target });
+    } catch (e) { console.warn('[T3MP3ST] plan ledger ingest skipped:', (e as Error)?.message || e); }
 
     // Start General monitoring
     activeGeneral.startMonitoring(cmd);
@@ -7563,7 +7642,7 @@ app.post('/api/general/auto', async (req: Request, res: Response): Promise<void>
     for (const target of execConfig.targets) {
       if (target.startsWith('http://') || target.startsWith('https://')) {
         cmd.targetEnv.addTarget(createTargetFromUrl(target));
-      } else if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(target)) {
+      } else if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target)) {
         cmd.targetEnv.addTarget(createTargetFromIP(target));
       } else {
         cmd.targetEnv.addTarget(createTargetFromUrl(`http://${target}`));

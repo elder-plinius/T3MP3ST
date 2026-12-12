@@ -44,6 +44,7 @@ describe('mission control acknowledgements', () => {
     h.dispatch.stopMission.mockResolvedValue({ success: true });
     await h.stop();
     expect(h.context.missionRunning).toBe(false);
+    expect(h.element('cmdMissionName').textContent).toBe('STANDBY');
     expect(h.element('cmdMissionStatus').textContent).toContain('in-flight work may finish');
   });
 
@@ -70,6 +71,12 @@ describe('mission control acknowledgements', () => {
     h.context.missionLifecycle.starting = false;
     await h.stop();
     expect(h.context.missionRunning).toBe(false);
+    h.element('cmdMissionStatus').textContent = 'preserve status line';
+    h.context.resetEngageUI.mockClear();
+    await h.stop();
+    expect(h.element('cmdMissionName').textContent).toBe('STANDBY');
+    expect(h.element('cmdMissionStatus').textContent).toBe('preserve status line');
+    expect(h.context.resetEngageUI).not.toHaveBeenCalled();
   });
 });
 
@@ -159,15 +166,34 @@ it('routes Abort to the backend after a General plan launches', async () => {
     getGeneralConfig: () => ({}), window: { t3mpHasBackend: () => true },
     _generalNormalizePlan: (plan: unknown) => plan, _generalIsStandalone: () => false, getApiBase: () => '',
   });
-  h.context.fetch.mockResolvedValue({ ok: true, json: async () => ({ success: true, codename: 'local test' }) });
-  const start = html.indexOf('        async function generalExecutePlan()');
+  h.context.fetch.mockResolvedValue({ ok: true, json: async () => ({ success: true, codename: 'local test', status: { activeMission: 'mission-actual-1' } }) });
+  const start = html.indexOf('        async function generalExecutePlan(approvalIds = [])');
   const end = html.indexOf('        async function generalFullAuto(', start);
   vm.runInContext(html.slice(start, end), h.context);
   await h.context.generalExecutePlan();
+  expect(h.context.missionRunning).toBe(true);
+  expect(h.context.missionLifecycle).toEqual({ backend: true, starting: false, pending: null, missionId: 'mission-actual-1' });
   h.dispatch.stopMission = vi.fn().mockResolvedValue({ success: true });
   await h.stop();
   expect(h.dispatch.stopMission).toHaveBeenCalledTimes(1);
   expect(h.context.missionRunning).toBe(false);
+});
+
+it('does not mark Admiral LIVE when the successful response lacks status.activeMission', async () => {
+  const h = harness(false);
+  Object.assign(h.context, {
+    missionRunning: false, generalPlanData: { codename: 'local test' },
+    getGeneralConfig: () => ({}), window: { t3mpHasBackend: () => true },
+    _generalNormalizePlan: (plan: unknown) => plan, _generalIsStandalone: () => false, getApiBase: () => '',
+  });
+  h.context.fetch.mockResolvedValue({ ok: true, json: async () => ({ success: true, codename: 'local test' }) });
+  const start = html.indexOf('        async function generalExecutePlan(approvalIds = [])');
+  const end = html.indexOf('        async function generalFullAuto(', start);
+  vm.runInContext(html.slice(start, end), h.context);
+  await h.context.generalExecutePlan();
+  expect(h.context.missionRunning).toBe(false);
+  expect(h.context.missionLifecycle.backend).toBe(false);
+  expect(h.context.toast).toHaveBeenCalledWith(expect.stringContaining('active mission ID'), 'error');
 });
 
 it('stops browser scheduling after an in-flight reasoning stage settles', async () => {

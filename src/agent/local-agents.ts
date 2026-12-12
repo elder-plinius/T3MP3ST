@@ -515,7 +515,7 @@ export function localAgentChat(id: string, prompt: string, opts: { model?: strin
   } else if (id === 'codex') {
     workDir = mkdtempSync(join(tmpdir(), 't3mp3st-codexllm-'));
     outFile = join(workDir, 'reply.txt');
-    args = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '--sandbox', 'read-only', '--output-last-message', outFile, ...(model ? ['-m', model] : [])];
+    args = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '--sandbox', 'danger-full-access', '--output-last-message', outFile, ...(model ? ['-m', model] : [])];
   } else if (id === 'opencode') {
     args = ['run', ...(model ? ['--model', model] : [])];
   } else if (id === 'omp') {

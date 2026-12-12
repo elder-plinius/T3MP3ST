@@ -425,6 +425,46 @@ describe('Wedged-dispatch timeout backstop', () => {
     expect(stopped).toBe(true);
   });
 
+  it('stop aborts the active mission, synchronizes pause/resume, and is idempotent', async () => {
+    const { TempestCommand } = await import('../index.js');
+    const command = new TempestCommand({ name: 'Stop Op', llm: { provider: 'mock', model: 'mock-model' } });
+    command.start();
+    const mission = command.mission.getActiveMission()!;
+    const stopped = vi.fn();
+    command.on('command:stopped', stopped);
+
+    command.pause();
+    expect(mission.status).toBe('paused');
+    command.resume();
+    expect(mission.status).toBe('active');
+    command.stop();
+    command.stop();
+
+    expect(command.getStatus()).toMatchObject({ running: false, paused: false, activeMission: null });
+    expect(mission.status).toBe('aborted');
+    expect(command.mission.getMission(mission.id)).toBe(mission);
+    expect(command.mission.getAllMissions()).toContain(mission);
+    expect(stopped).toHaveBeenCalledOnce();
+
+    command.start();
+    const nextMission = command.mission.getActiveMission();
+    expect(nextMission).toBeDefined();
+    expect(nextMission?.id).not.toBe(mission.id);
+    expect(mission.status).toBe('aborted');
+    command.stop();
+  });
+
+  it('stop safely leaves an already terminal mission unchanged', async () => {
+    const { TempestCommand } = await import('../index.js');
+    const command = new TempestCommand({ name: 'Terminal Op', llm: { provider: 'mock', model: 'mock-model' } });
+    command.start();
+    const mission = command.mission.getActiveMission()!;
+    command.mission.completeMission(mission.id);
+    command.stop();
+    expect(mission.status).toBe('completed');
+    expect(command.mission.getMission(mission.id)).toBe(mission);
+  });
+
   it('a wedged mission stalls instead of advancing after required recon dispatches time out', async () => {
     // Tiny backstop so the test is fast and deterministic.
     const prev = process.env.T3MP3ST_TASK_TIMEOUT_MS;

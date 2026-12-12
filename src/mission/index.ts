@@ -334,6 +334,18 @@ export class MissionControl extends EventEmitter<MissionEvents> {
   }
 
   /**
+   * Plan-driven: generate operator tasks from the Admiral plan's work orders.
+   */
+  generateWorkOrderTasks(targetAddress: string, workOrders: any[]): void {
+    const mission = this.getActiveMission();
+    if (!mission || !Array.isArray(workOrders) || workOrders.length === 0) return;
+    const existing = this.taskQueue.getForMission(mission.id);
+    if (existing.length > 0) return;
+    const tasks = createWorkOrderTasks(mission.id, targetAddress, workOrders);
+    if (tasks.length > 0) this.taskQueue.addMany(tasks);
+  }
+
+  /**
    * Pause a mission
    */
   pauseMission(missionId: string): Mission {
@@ -611,6 +623,45 @@ export function createReconTasks(missionId: string, targetAddress: string): Task
   });
 
   return tasks;
+}
+
+export function createWorkOrderTasks(missionId: string, targetAddress: string, workOrders: any[]): Task[] {
+  const PHASE_BY_ARCHETYPE: Record<string, KillChainPhase> = {
+    recon: KillChainPhase.RECON,
+    scanner: KillChainPhase.WEAPONIZE,
+    exploiter: KillChainPhase.WEAPONIZE,
+    infiltrator: KillChainPhase.WEAPONIZE,
+    exfiltrator: KillChainPhase.WEAPONIZE,
+    ghost: KillChainPhase.WEAPONIZE,
+    coordinator: KillChainPhase.WEAPONIZE,
+    analyst: KillChainPhase.WEAPONIZE,
+  };
+  return (workOrders || []).map((wo: any, i: number) => {
+    const archetype = (wo && wo.assignedArchetype) ? String(wo.assignedArchetype) : 'scanner';
+    const title = (wo && wo.title) ? String(wo.title) : ('Work order ' + (i + 1));
+    const parts = [
+      '[' + ((wo && wo.kind) ? wo.kind : 'probe') + '] ' + title + '.',
+      (wo && wo.hypothesis) ? ('Hypothesis: ' + wo.hypothesis + '.') : '',
+      (wo && wo.suspectedBoundary) ? ('Boundary: ' + wo.suspectedBoundary + '.') : '',
+      (wo && wo.safeProbe) ? ('Safe probe: ' + wo.safeProbe + '.') : '',
+      (wo && wo.expectedSignal) ? ('Expected signal: ' + wo.expectedSignal + '.') : '',
+      'Base URL (use EXACTLY, including scheme and port, for every request): ' + (function(){ var t = (wo && wo.target) ? String(wo.target) : ''; if (t.indexOf('://') >= 0) return t; var a = String(targetAddress || ''); if (a.indexOf('://') >= 0) return a; return 'http://' + a; })() + '.',
+      'Issue direct authenticated HTTP requests to the in-scope endpoints for this check and record exact status + body.',
+      'Non-destructive only; capture evidence; a 200 status alone is not proof.',
+    ].filter(Boolean);
+    return {
+      id: randomUUID(),
+      missionId,
+      name: title,
+      description: parts.join(' '),
+      phase: PHASE_BY_ARCHETYPE[archetype] || KillChainPhase.WEAPONIZE,
+      operatorType: archetype as any,
+      status: 'pending',
+      priority: (wo && typeof wo.priority === 'number') ? wo.priority : 5,
+      dependencies: [],
+      createdAt: Date.now(),
+    };
+  });
 }
 
 export function createVulnScanTasks(missionId: string, targetAddress: string): Task[] {

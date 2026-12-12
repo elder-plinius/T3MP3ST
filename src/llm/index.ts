@@ -1199,7 +1199,11 @@ function renderToolContract(tools?: LLMToolDefinition[]): string {
     '{"tool_calls":[{"name":"<tool>","arguments":{ ... }}]}',
     '```',
     '  The harness runs them (scope-gated) and returns the results as new messages; then you reason again.',
-    '• When the attack surface is exhausted and you are DONE, reply with your final debrief in prose (NO json block).',
+    '• When the attack surface is exhausted and you are DONE, STOP requesting tools and END your reply with ONE fenced block keyed "findings" — nothing after it:',
+    '```json',
+    '{"findings":[{"title":"…","severity":"critical|high|medium|low|info","details":"… cite the exact tool output that evidences it …","cvss":0.0,"cve":["…"],"remediation":"…"}],"abstained":false}',
+    '```',
+    '  A block keyed "tool_calls" means ACT (the harness runs them); a block keyed "findings" means DONE (the harness RECORDS them — this is the ONLY channel that saves a finding, prose is dropped). Emit "findings":[] with "abstained":true if you found nothing real.',
     '• Never run these tools yourself — REQUEST them. Requesting is how you act.',
   );
   return lines.join('\n');

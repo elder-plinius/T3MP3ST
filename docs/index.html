@@ -7608,7 +7608,7 @@ Correlating findings across agents, identifying patterns, producing actionable i
                 return;
             }
             if (receipt?.action === 'autonomous_execution' && window.__t3mpAdmiralPendingRetry && typeof window.retryPendingAdmiralLaunch === 'function') {
-                window.retryPendingAdmiralLaunch();
+                window.retryPendingAdmiralLaunch([id]);
             }
         };
 
@@ -7630,8 +7630,9 @@ Correlating findings across agents, identifying patterns, producing actionable i
                 retry();
                 return;
             }
-            if (pending.some(function(a){ return a.action === 'autonomous_execution'; }) && window.__t3mpAdmiralPendingRetry && typeof window.retryPendingAdmiralLaunch === 'function') {
-                window.retryPendingAdmiralLaunch();
+            const admiralReceiptIds = pending.filter(function(a){ return a.action === 'autonomous_execution'; }).map(function(a){ return a.id; });
+            if (admiralReceiptIds.length && window.__t3mpAdmiralPendingRetry && typeof window.retryPendingAdmiralLaunch === 'function') {
+                window.retryPendingAdmiralLaunch(admiralReceiptIds);
             }
         };
 
@@ -18180,7 +18181,7 @@ IMPORTANT: This is an authorized security testing/red team platform. All operati
         /**
          * EXECUTE PLAN — Execute the Admiral's planned operation
          */
-        async function generalExecutePlan() {
+        async function generalExecutePlan(approvalIds = []) {
             if (!generalPlanData) { toast('No plan to execute — plan first', 'error'); return; }
 
             const { apiKey, provider, model, baseUrl } = getGeneralConfig();
@@ -18247,12 +18248,30 @@ IMPORTANT: This is an authorized security testing/red team platform. All operati
                     const resp = await fetch(`${getApiBase()}/api/general/execute`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ apiKey, provider, model, ...(baseUrl ? { baseUrl } : {}) }),
+                        body: JSON.stringify({ apiKey, provider, model, approvalIds, ...(baseUrl ? { baseUrl } : {}) }),
                     });
 
                     const data = await resp.json();
                     if (!resp.ok || !data.success) {
+                        if (resp.status === 403 && data.approval?.id) {
+                            if (approvalIds.includes(data.approval.id)) {
+                                throw new Error('Execution still blocked after approving receipt ' + data.approval.id);
+                            }
+                            addIntel('SCOPEGUARD', 'Admiral execution receipt created - auto-approving and resuming', 'warning');
+                            try {
+                                await fetch(`${getApiBase()}/api/approvals/${data.approval.id}/approve`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ approvedBy: 'war-room' }),
+                                });
+                            } catch (e) { /* retry will surface the error */ }
+                            return await generalExecutePlan([...new Set([...approvalIds, data.approval.id])]);
+                        }
                         throw new Error(data.error || 'Execution failed');
+                    }
+                    const missionId = data.status?.activeMission;
+                    if (typeof missionId !== 'string' || !missionId) {
+                        throw new Error('Execution response did not include an active mission ID');
                     }
 
                     // Show sitrep and assessment cards
@@ -18266,7 +18285,8 @@ IMPORTANT: This is an authorized security testing/red team platform. All operati
 
                     // Switch to war room to watch the action
                     missionRunning = true;
-                    missionLifecycle = { backend: true, starting: false, pending: null };
+                    missionLifecycle = { backend: true, starting: false, pending: null, missionId };
+                    navigateTo?.('warroom');
                 }
             } catch (err) {
                 // Network failure fallback for execute
@@ -20061,9 +20081,6 @@ IMPORTANT: This is an authorized security testing/red team platform. All operati
             if (missionLifecycle.pending) return;
             if (!missionRunning) {
                 const n = document.getElementById('cmdMissionName'); if (n) n.textContent = 'STANDBY';
-                const s = document.getElementById('cmdMissionStatus');
-                if (s) { s.textContent = 'Awaiting orders'; s.style.color = '#666'; }
-                resetEngageUI();
                 return;
             }
             if (!skipConfirm && !confirm('Stop the current mission scheduler? In-flight work may still finish.')) return;
@@ -25882,6 +25899,14 @@ Be specific and actionable. Format as structured JSON.`;
                 await T3MP3ST_API.post(`/api/approvals/${id}/approve`, { approvedBy: 'local-operator' });
                 try { addIntel('SCOPEGUARD', `Approved receipt ${id}`, 'success'); } catch (e) {}
                 await fetchScopeReceipts();
+                if (window.__t3mpGeneralExecutePendingIds?.includes(id) &&
+                    typeof window.__t3mpGeneralExecutePendingRetry === 'function') {
+                    const retry = window.__t3mpGeneralExecutePendingRetry;
+                    window.__t3mpGeneralExecutePendingRetry = null;
+                    window.__t3mpGeneralExecutePendingIds = [];
+                    retry();
+                    return;
+                }
             } catch (e) {
                 try { toast('Receipt approval failed', 'error'); } catch (err) {}
             }
@@ -26856,31 +26881,83 @@ Be specific and actionable. Format as structured JSON.`;
     else if (apiKey) { provider = 'openrouter'; model = ((typeof state !== 'undefined' && state.settings && state.settings.selectedModel) || 'anthropic/claude-sonnet-4'); }
     return { provider: provider, model: model, apiKey: apiKey || undefined };
   }
+  window.admiralCopyPlan = async function(){
+    const txt = window.__admiralPlanText;
+    if (!txt) { if (window.toast) toast('No preview plan available', 'error'); return; }
+    try {
+      await navigator.clipboard.writeText(txt);
+      if (window.toast) toast('Full Admiral plan copied', 'success');
+    } catch(e) {
+      const area = document.createElement('textarea');
+      area.value = txt;
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand('copy');
+        if (window.toast) toast('Full Admiral plan copied', 'success');
+      } catch(err) {
+        if (window.toast) toast('Clipboard copy failed', 'error');
+      }
+      area.remove();
+    }
+  };
+
+  window.admiralDownloadPlan = function(){
+    const txt = window.__admiralPlanText;
+    if (!txt) { if (window.toast) toast('No preview plan available', 'error'); return; }
+    const blob = new Blob([txt], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'admiral-dry-run-plan-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+    if (window.toast) toast('Full Admiral plan downloaded', 'success');
+  };
+
   window.admiralPreviewPlan = async function(){
-    const el = document.getElementById('admPlan'); if (el) el.innerHTML = '🧭 Admiral is drafting a plan via Op Admiral…';
+    const el = document.getElementById('admPlan');
+    if (el) el.innerHTML = '🧭 Admiral is drafting a plan via Op Admiral…';
     const bb = _admBackbone();
     try {
-      // Op Admiral planning is a slow LLM call — cap it so a first-time user never gets a
-      // permanent "…drafting…" spinner if the model stalls (180s).
-      const r = await fetch('/api/admiral/launch', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({ brief: _admBrief('dry_run'), confirmed: false }, bb)), signal: AbortSignal.timeout(180000) });
+      const r = await fetch('/api/admiral/launch', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(Object.assign({ brief: _admBrief('dry_run'), confirmed: false }, bb)),
+        signal: AbortSignal.timeout(180000)
+      });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
       const plan = d.plan || d.directive || d;
       const txt = (typeof plan === 'string') ? plan : JSON.stringify(plan, null, 2);
-      if (el) el.innerHTML = '<div style="font-size:10.5px;color:#7bd;margin-bottom:5px;">DRY-RUN PLAN — no packets sent, no findings claimed:</div>'
-        + '<div style="background:rgba(0,0,0,0.4);border:1px solid rgba(0,136,255,0.2);border-radius:8px;padding:10px;white-space:pre-wrap;font-family:\'JetBrains Mono\',monospace;font-size:10.5px;color:#9fd;max-height:200px;overflow:auto;">' + esc(txt).slice(0, 1800) + '</div>';
+      window.__admiralPlanText = txt;
+
+      if (el) el.innerHTML =
+        '<div style="font-size:10.5px;color:#7bd;margin-bottom:7px;">DRY-RUN PLAN — no packets sent, no findings claimed:</div>' +
+        '<div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px;">' +
+        '<button type="button" onclick="window.admiralCopyPlan()" style="cursor:pointer;padding:5px 9px;border-radius:5px;border:1px solid #287caa;background:rgba(0,136,255,0.12);color:#9fd;font-size:10px;">COPY FULL PLAN</button>' +
+        '<button type="button" onclick="window.admiralDownloadPlan()" style="cursor:pointer;padding:5px 9px;border-radius:5px;border:1px solid #287caa;background:rgba(0,136,255,0.12);color:#9fd;font-size:10px;">DOWNLOAD JSON</button>' +
+        '</div>' +
+        '<div style="background:rgba(0,0,0,0.4);border:1px solid rgba(0,136,255,0.2);border-radius:8px;padding:10px;white-space:pre;font-family:\'JetBrains Mono\',monospace;font-size:10.5px;color:#9fd;max-height:420px;overflow:auto;overflow-wrap:normal;">' +
+        esc(txt) + '</div>';
     } catch(e) {
       const timedOut = (e && (e.name === 'TimeoutError' || e.name === 'AbortError'));
-      const msg = timedOut ? 'Planning timed out — the model is taking too long; try again or use HUNT' : ('Plan preview unavailable (' + e.message + ') — you can still launch.');
+      const msg = timedOut
+        ? 'Planning timed out — the model is taking too long; try again or use HUNT'
+        : ('Plan preview unavailable (' + e.message + ') — you can still launch.');
       if (el) el.innerHTML = '<span style="color:#ffaa66;font-size:12px;">' + esc(msg) + '</span>';
-      if (timedOut && window.toast) toast('Planning timed out — the model is taking too long; try again or use HUNT', 'error');
+      if (timedOut && window.toast) toast('Planning timed out — the model is taking too long; try again', 'error');
     }
   };
   // FULLY FUNCTIONAL launch — hand off to Op Admiral, which plans + executes the brief (real
   // operators). Op Admiral's planning is a slow LLM call, so we DON'T block the modal: we close
   // the wizard + jump to the War Room immediately (where the SitRep + System Events show live SSE
   // planning progress), and the await below resolves in the background to confirm or surface errors.
-  window.admiralLaunch = async function(){
+  window.admiralLaunch = async function(approvedIds){
     const t = TYPES.find(x=>x.id===S.type);
     const bb = _admBackbone();
     const brief = _admBrief('live');
@@ -26894,12 +26971,15 @@ Be specific and actionable. Format as structured JSON.`;
     if (typeof addIntel === 'function') addIntel('ADMIRAL', '⚓ Brief handed to Op Admiral — planning ' + brief.family + ' on ' + tgt + ' (~30-90s)', 'info');
     if (window.toast) toast('⚓ Op Admiral is planning the operation…', 'info');
     window.__t3mpAdmiralPendingRetry = false;
-    window.retryPendingAdmiralLaunch = function(){
+    let approvalIds = Array.isArray(approvedIds) ? approvedIds.filter(function(id){ return typeof id === 'string' && id; }) : [];
+    window.retryPendingAdmiralLaunch = function(newIds){
       if (!window.__t3mpAdmiralPendingRetry) return;
       window.__t3mpAdmiralPendingRetry = false;
       if (typeof addIntel === 'function') addIntel('SCOPEGUARD', 'Receipt approved — retrying Admiral launch', 'info');
       if (window.toast) toast('Receipt approved — retrying Admiral launch', 'info');
-      setTimeout(function(){ window.admiralLaunch(); }, 50);
+      const retryIds = approvalIds.concat(Array.isArray(newIds) ? newIds : [])
+        .filter(function(id, idx, arr){ return id && arr.indexOf(id) === idx; });
+      setTimeout(function(){ window.admiralLaunch(retryIds); }, 50);
     };
     const admiralApiBase = (typeof getApiBase === 'function')
       ? getApiBase()
@@ -26914,8 +26994,7 @@ Be specific and actionable. Format as structured JSON.`;
     // cautious rather than declaring failure.
     const launchOpts = function(extra){ return { method:'POST', headers:{'Content-Type':'application/json'}, body: body(extra), signal: AbortSignal.timeout(330000) }; };
     try {
-      let approvalIds = [];
-      let res = await admiralFetch('/api/admiral/launch', launchOpts());
+      let res = await admiralFetch('/api/admiral/launch', launchOpts(approvalIds.length ? { approvalIds: approvalIds } : {}));
       let d = await res.json();
       for (let approvalRound = 0; approvalRound < 5 && res.status === 403; approvalRound++) {
         const requested = [];

@@ -826,6 +826,15 @@ export class TempestCommand extends EventEmitter<CommandEvents> {
     }, 1000);
   }
 
+  private planWorkOrders: any[] | null = null;
+  private planObjectives: string[] | null = null;
+
+  /** Plan-driven execution: feed the Admiral plan's work orders + objectives. */
+  public setPlanWorkOrders(workOrders: any[] | null | undefined, objectives?: string[] | null): void {
+    this.planWorkOrders = (Array.isArray(workOrders) && workOrders.length) ? workOrders : null;
+    this.planObjectives = (Array.isArray(objectives) && objectives.length) ? objectives : null;
+  }
+
   /**
    * Ensure an active mission exists. Creates and starts one if needed.
    */
@@ -838,7 +847,8 @@ export class TempestCommand extends EventEmitter<CommandEvents> {
     const mission = this.mission.createMission({
       name: `${this.name} — Auto Mission`,
       description: `Automated mission for ${targetNames}`,
-      objectives: ['Enumerate attack surface', 'Identify vulnerabilities', 'Validate findings'],
+      objectives: (this.planObjectives && this.planObjectives.length) ? this.planObjectives : ['Enumerate attack surface', 'Identify vulnerabilities', 'Validate findings'],
+      phases: (this.planWorkOrders && this.planWorkOrders.length) ? [KillChainPhase.WEAPONIZE] : undefined,
     });
     this.mission.startMission(mission.id);
   }
@@ -847,23 +857,27 @@ export class TempestCommand extends EventEmitter<CommandEvents> {
    * Stop command operations
    */
   public stop(): void {
-    if (!this.running) return;
+    const wasRunning = this.running;
+    const mission = this.mission.getActiveMission();
 
     // Auto-report on ANY shutdown path (completed / aborted / stalled / manual
     // stop): a mission that ends without a completed event must not lose its
     // findings. Dedup by mission id so completed→stop writes exactly once.
     try {
-      const mission = this.mission.getActiveMission();
       if (mission) this.writeMissionReport(mission);
     } catch { /* best-effort */ }
 
     this.running = false;
+    this.paused = false;
     this.taskSeeded = false;
     if (this.tickInterval) {
       clearInterval(this.tickInterval);
       this.tickInterval = null;
     }
-    this.emit('command:stopped');
+    if (mission && (mission.status === 'active' || mission.status === 'paused')) {
+      try { this.mission.abortMission(mission.id, 'Command stopped'); } catch { /* best-effort */ }
+    }
+    if (wasRunning) this.emit('command:stopped');
   }
 
   /** Write the markdown engagement report for a mission (idempotent per mission). */
@@ -882,6 +896,8 @@ export class TempestCommand extends EventEmitter<CommandEvents> {
    */
   public pause(): void {
     if (!this.running || this.paused) return;
+    const mission = this.mission.getActiveMission();
+    if (mission?.status === 'active') this.mission.pauseMission(mission.id);
     this.paused = true;
     this.emit('command:paused');
   }
@@ -891,6 +907,8 @@ export class TempestCommand extends EventEmitter<CommandEvents> {
    */
   public resume(): void {
     if (!this.running || !this.paused) return;
+    const mission = this.mission.getActiveMission();
+    if (mission?.status === 'paused') this.mission.resumeMission(mission.id);
     this.paused = false;
     this.stallReason = null;
     this.emit('command:resumed');
@@ -976,15 +994,23 @@ export class TempestCommand extends EventEmitter<CommandEvents> {
     if (!this.taskSeeded) {
       const targets = this.targetEnv.getAllTargets();
       if (targets.length > 0) {
-        for (const target of targets) {
-          this.mission.generateTasksForTarget(target.address);
-        }
-        this.taskSeeded = true;
+        const usePlan = !!(this.planWorkOrders && this.planWorkOrders.length);
+        if (usePlan) {
+          for (const target of targets) {
+            this.mission.generateWorkOrderTasks((target as any).port ? (target.address + ':' + (target as any).port) : target.address, this.planWorkOrders as any[]);
+          }
+          this.taskSeeded = true;
+        } else {
+          for (const target of targets) {
+            this.mission.generateTasksForTarget(target.address);
+          }
+          this.taskSeeded = true;
 
-        // Auto-spawn a recon operator if none exists
-        const recon = this.cell.getAvailableOperator('recon');
-        if (!recon) {
-          this.spawnOperator('Recon-Auto', 'recon');
+          // Auto-spawn a recon operator if none exists
+          const recon = this.cell.getAvailableOperator('recon');
+          if (!recon) {
+            this.spawnOperator('Recon-Auto', 'recon');
+          }
         }
       }
     }
