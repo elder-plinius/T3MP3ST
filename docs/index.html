@@ -28783,11 +28783,14 @@ Be specific and actionable. Format as structured JSON.`;
 
   var phraseList = PHRASES.slice().sort(function(a,b){ return b[0].length - a[0].length; });
   var compiled = phraseList.map(function(p){ return { re: new RegExp('\\b' + esc(p[0]) + '\\b', 'gi'), zh: p[1] }; });
-  var trCache = {};
+  var trCache = {}, trCount = 0, TR_CACHE_MAX = 2000; /* 上限，防止递增数字文案撑爆缓存 */
 
-  /* EXACT 覆盖 API 批量翻译里少数可疑译法 */
+  /* EXACT 覆盖 API 批量翻译里少数可疑译法与术语不一致项 */
   EXACT['AD'] = 'AD'; EXACT['ESC'] = '升级'; EXACT['Doctor'] = 'Doctor';
   EXACT['UNROUTED'] = '未路由'; EXACT['Bundle'] = '打包';
+  EXACT['Agent'] = '智能体'; EXACT['Agents'] = '智能体'; EXACT['Arsenal'] = '军械库';
+  EXACT['Operators'] = '操作员'; EXACT['Operator'] = '操作员'; EXACT['Range'] = '靶场';
+  EXACT['Op Admiral'] = '行动上将'; EXACT['Quality'] = '质量'; EXACT['Target Intake'] = '目标录入';
 
   /* 常见虚词：整段命中时删除 */
   var FUNC = {'the':1,'a':1,'an':1,'is':1,'are':1,'was':1,'were':1,'be':1,'to':1,'of':1,'and':1,
@@ -28809,12 +28812,24 @@ Be specific and actionable. Format as structured JSON.`;
     'open':'打开','close':'关闭','start':'开始','stop':'停止','reset':'重置','refresh':'刷新','clear':'清空',
     'copy':'复制','export':'导出','import':'导入','save':'保存','delete':'删除','add':'添加','remove':'移除',
     'view':'查看','edit':'编辑','select':'选择','selecting':'选择中','launching':'启动中','executing':'执行中',
-    'waiting':'等待中','working':'处理中','done':'完成','yes':'是','no':'否','none':'无','all':'全部'
+    'waiting':'等待中','working':'处理中','done':'完成','yes':'是','no':'否','none':'无','all':'全部',
+    'click':'点击','entirely':'完全','new':'新','dynamic':'动态','sentence':'句子','send':'发送',
+    'show':'显示','hide':'隐藏','here':'这里','there':'那里','what':'什么','which':'哪个','who':'谁',
+    'when':'何时','where':'何处','why':'为何','how':'如何','can':'可','will':'将','would':'将',
+    'should':'应','may':'可','might':'可能','must':'必须','need':'需要','needs':'需要','using':'使用',
+    'used':'已使用','use':'使用','make':'生成','makes':'生成','give':'给出','get':'获取','set':'设置',
+    'change':'更改','changes':'更改','return':'返回','returns':'返回','allow':'允许','prevent':'阻止',
+    'before':'之前','after':'之后','during':'期间','while':'期间','through':'通过','between':'之间',
+    'clicking':'点击','hover':'悬停','press':'按','enter':'回车','key':'键','button':'按钮','buttons':'按钮',
+    'link':'链接','page':'页面','tab':'标签','window':'窗口','menu':'菜单','list':'列表','form':'表单',
+    'field':'字段','value':'值','text':'文本','copy':'复制','paste':'粘贴','drop':'拖放','drag':'拖动',
+    'requires':'需要','configurations':'配置','sort':'排序','backbone':'主干','probe':'探测'
   };
   for (var _wk in WORD_EXTRA) if (!(_wk in WORDS)) WORDS[_wk] = WORD_EXTRA[_wk];
 
   function tr(s){
     if (!s) return s;
+    if (trCount >= TR_CACHE_MAX){ trCache = {}; trCount = 0; } /* 递增数字文案不超过上限，满了整体淘汰 */
     if (trCache[s] != null) return trCache[s];
     var t = s.trim(), out;
     if (!t) out = s;
@@ -28830,8 +28845,9 @@ Be specific and actionable. Format as structured JSON.`;
         return (key in WORDS) ? WORDS[key] : w;
       });
       out = out.replace(/[ \t]{2,}/g, ' ');
+      if (out.charAt(0) === ' ' && s.charAt(0) !== ' ') out = out.slice(1); /* FUNC 删词后的行首空格 */
     }
-    trCache[s] = out;
+    trCache[s] = out; trCount++;
     return out;
   }
 
