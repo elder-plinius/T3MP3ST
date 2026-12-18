@@ -28014,7 +28014,7 @@ Be specific and actionable. Format as structured JSON.`;
     'stealth':'隐蔽','normal':'常规','aggressive':'激进','adaptive':'自适应','parallel':'并行','sequential':'串行',
     'debate':'辩论','network':'网络','proxy':'代理','vendor':'厂商','product':'产品','scope':'范围',
     'constraints':'约束','directive':'指令','prompt':'提示','context':'上下文','knowledge':'知识',
-    'atlas':'图谱','packs':'包','pack':'包','team':'团队','preview':'预览','kit':'工具包','review':'评审',
+    'atlas':'图谱','packs':'包','pack':'包','team':'团队','preview':'预览','kit':'工具包','review':'复审',
     'quality-mode':'质量模式','loop':'循环','loops':'循环','strict':'严格','reasoning':'推理','self':'自我',
     'critique':'批判','rejection':'驳回','memory':'记忆','fallback':'回退','cache':'缓存','docker':'docker',
     'images':'镜像','image':'镜像','online':'在线','offline':'离线','status':'状态','rate':'率','success-rate':'成功率',
@@ -28782,57 +28782,88 @@ Be specific and actionable. Format as structured JSON.`;
   }
 
   var phraseList = PHRASES.slice().sort(function(a,b){ return b[0].length - a[0].length; });
+  var compiled = phraseList.map(function(p){ return { re: new RegExp('\\b' + esc(p[0]) + '\\b', 'gi'), zh: p[1] }; });
+  var trCache = {};
 
-  /* 常见虚词：整段为这些词时删除，避免句子里残留 the/and 等 */
+  /* EXACT 覆盖 API 批量翻译里少数可疑译法 */
+  EXACT['AD'] = 'AD'; EXACT['ESC'] = '升级'; EXACT['Doctor'] = 'Doctor';
+  EXACT['UNROUTED'] = '未路由'; EXACT['Bundle'] = '打包';
+
+  /* 常见虚词：整段命中时删除 */
   var FUNC = {'the':1,'a':1,'an':1,'is':1,'are':1,'was':1,'were':1,'be':1,'to':1,'of':1,'and':1,
     'or':1,'in':1,'on':1,'at':1,'for':1,'with':1,'from':1,'by':1,'as':1,'this':1,'that':1,'it':1,
     'its':1,'you':1,'your':1,'we':1,'our':1,'they':1,'their':1,'he':1,'she':1,'his':1,'her':1};
 
+  /* 动态文案高频词，补齐短语回退后仍残留在句子里的英文 */
+  var WORD_EXTRA = {
+    'connected':'已连接','disconnected':'已断开','connecting':'连接中','scanning':'扫描中','scanned':'已扫描',
+    'loading':'加载中','loaded':'已加载','ready':'就绪','complete':'完成','completed':'已完成','total':'总计',
+    'remaining':'剩余','online':'在线','offline':'离线','started':'已启动','stopped':'已停止','running':'运行中',
+    'enabled':'已启用','disabled':'已禁用','saved':'已保存','found':'已发现','detected':'已检测到','processed':'已处理',
+    'request':'请求','requests':'请求','response':'响应','results':'结果','events':'事件','event':'事件',
+    'status':'状态','backend':'后端','server':'服务端','client':'客户端','target':'目标','targets':'目标',
+    'mission':'任务','agent':'智能体','agents':'智能体','operator':'操作员','operators':'操作员','tool':'工具','tools':'工具',
+    'error':'错误','errors':'错误','warning':'警告','success':'成功','failed':'失败','failure':'失败',
+    'file':'文件','files':'文件','path':'路径','port':'端口','host':'主机','url':'地址','key':'密钥','keys':'密钥',
+    'model':'模型','models':'模型','provider':'提供商','providers':'提供商','proxy':'代理','network':'网络',
+    'open':'打开','close':'关闭','start':'开始','stop':'停止','reset':'重置','refresh':'刷新','clear':'清空',
+    'copy':'复制','export':'导出','import':'导入','save':'保存','delete':'删除','add':'添加','remove':'移除',
+    'view':'查看','edit':'编辑','select':'选择','selecting':'选择中','launching':'启动中','executing':'执行中',
+    'waiting':'等待中','working':'处理中','done':'完成','yes':'是','no':'否','none':'无','all':'全部'
+  };
+  for (var _wk in WORD_EXTRA) if (!(_wk in WORDS)) WORDS[_wk] = WORD_EXTRA[_wk];
+
   function tr(s){
     if (!s) return s;
-    var t = s.trim();
-    if (!t) return s;
-    if (EXACT[t] != null) return s.replace(t, EXACT[t]);
-    if (isSkip(t)) return s;
-    var out = s;
-    for (var i=0;i<phraseList.length;i++){
-      var en = phraseList[i][0], zh = phraseList[i][1];
-      var re = new RegExp('\\b' + esc(en) + '\\b', 'gi');
-      out = out.replace(re, zh);
+    if (trCache[s] != null) return trCache[s];
+    var t = s.trim(), out;
+    if (!t) out = s;
+    else if (EXACT[t] != null) out = s.replace(t, EXACT[t]);
+    else if (isSkip(t)) out = s;
+    else {
+      out = s;
+      for (var i=0;i<compiled.length;i++) out = out.replace(compiled[i].re, compiled[i].zh);
+      out = out.replace(/\b[A-Za-z][A-Za-z'-]*\b/g, function(w){
+        var key = w.toLowerCase();
+        if (KEEP[key]) return w;
+        if (FUNC[key]) return '';
+        return (key in WORDS) ? WORDS[key] : w;
+      });
+      out = out.replace(/[ \t]{2,}/g, ' ');
     }
-    out = out.replace(/\b[A-Za-z][A-Za-z'-]*\b/g, function(w){
-      var key = w.toLowerCase();
-      if (KEEP[key]) return w;
-      if (FUNC[key]) return '';
-      return (key in WORDS) ? WORDS[key] : w;
-    });
-    return out.replace(/[ \t]{2,}/g, ' ');
+    trCache[s] = out;
+    return out;
   }
 
   /* ---- DOM 应用 ---- */
-  var origText = new WeakMap(), origAttr = new WeakMap();
-  var seenText = new WeakSet(), seenAttr = new WeakSet();
+  /* 原文存在节点自身属性上，避免 WeakMap 无 forEach 且避免强引用导致内存滞留 */
+  var lastText = new WeakMap(), lastAttr = new WeakMap();
   var ATTRS = ['placeholder','title','aria-label'];
 
   function doText(node){
-    if (seenText.has(node)) return;
-    seenText.add(node);
     var v = node.nodeValue;
     if (!v || !/[A-Za-z]{2,}/.test(v)) return;
+    if (lastText.get(node) === v) return; /* 自己写入或已处理，避免重复与死循环 */
     var nv = tr(v);
-    if (nv !== v){ origText.set(node, v); node.nodeValue = nv; }
+    if (nv !== v){ node.__i18nOrig = v; node.nodeValue = nv; }
+    lastText.set(node, nv); /* 记录最终值：原 JS 若把 nodeValue 改回英文，会重新翻译 */
   }
   function doAttrs(el){
     if (!el.getAttribute) return;
+    var lm = lastAttr.get(el) || {};
     for (var i=0;i<ATTRS.length;i++){
       var a = ATTRS[i], v = el.getAttribute(a);
       if (!v || !/[A-Za-z]{2,}/.test(v)) continue;
-      var k = el.__i18nAttrKey || (el.__i18nAttrKey = {});
-      if (k[a]) continue;
-      k[a] = 1;
+      if (lm[a] === v) continue;
       var nv = tr(v);
-      if (nv !== v){ origAttr.set(el, origAttr.get(el)||{}); origAttr.get(el)[a]=v; el.setAttribute(a, nv); }
+      if (nv !== v){
+        var m = el.__i18nOrigAttrs || (el.__i18nOrigAttrs = {});
+        m[a] = v; /* 保留最近的英文原文供切回 EN 还原 */
+        el.setAttribute(a, nv);
+      }
+      lm[a] = nv;
     }
+    lastAttr.set(el, lm);
   }
   function walk(root){
     if (!root) return;
@@ -28847,18 +28878,42 @@ Be specific and actionable. Format as structured JSON.`;
     for (var i=0;i<all.length;i++) doAttrs(all[i]);
   }
   function restore(){
-    origText.forEach(function(v, node){ try { node.nodeValue = v; } catch(e){} });
-    origText = new WeakMap(); seenText = new WeakSet();
-    origAttr.forEach(function(map, el){
-      for (var a in map){ try { el.setAttribute(a, map[a]); } catch(e){} }
-      if (el.__i18nAttrKey) delete el.__i18nAttrKey;
-    });
-    origAttr = new WeakMap(); seenAttr = new WeakSet();
+    function rec(node){
+      if (node.nodeType === 3){
+        if ('__i18nOrig' in node){ try { node.nodeValue = node.__i18nOrig; } catch(e){} delete node.__i18nOrig; }
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.__i18nOrigAttrs){
+        for (var a in node.__i18nOrigAttrs){ try { node.setAttribute(a, node.__i18nOrigAttrs[a]); } catch(e){} }
+        delete node.__i18nOrigAttrs;
+      }
+      var w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null, false), n;
+      while ((n = w.nextNode())) rec(n);
+      var all = node.querySelectorAll ? node.querySelectorAll('*') : [];
+      for (var i=0;i<all.length;i++){
+        if (all[i].__i18nOrigAttrs){
+          for (var b in all[i].__i18nOrigAttrs){ try { all[i].setAttribute(b, all[i].__i18nOrigAttrs[b]); } catch(e){} }
+          delete all[i].__i18nOrigAttrs;
+        }
+      }
+    }
+    rec(document.body);
+    lastText = new WeakMap(); lastAttr = new WeakMap();
   }
   function lang(){ try { return localStorage.getItem(KEY) || 'zh'; } catch(e){ return 'zh'; } }
+
+  /* 动态内容：监听 DOM 变化，仅中文态下翻译新增/变更节点 */
+  var obs = null;
+  var OBS_OPTS = {childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS};
   function apply(){
-    if (lang() === 'en'){ restore(); document.documentElement.setAttribute('lang','en'); }
-    else { walk(document.body); document.documentElement.setAttribute('lang','zh'); }
+    if (obs) obs.disconnect();
+    try {
+      if (lang() === 'en'){ restore(); document.documentElement.setAttribute('lang','en'); }
+      else { walk(document.body); document.documentElement.setAttribute('lang','zh'); }
+    } finally {
+      if (obs) obs.observe(document.body, OBS_OPTS);
+    }
     updateBtn();
   }
 
@@ -28868,8 +28923,8 @@ Be specific and actionable. Format as structured JSON.`;
     if (!b) return;
     var en = lang() === 'en';
     b.textContent = en ? '中文' : 'EN';
-    b.title = en ? '切换到中文' : 'Switch to English';
-    b.setAttribute('aria-label', en ? '切换到中文' : 'Switch to English');
+    b.title = en ? '切换到中文' : '切换到英文';
+    b.setAttribute('aria-label', en ? '切换到中文' : '切换到英文');
   }
   function toggle(){
     var next = lang() === 'en' ? 'zh' : 'en';
@@ -28877,25 +28932,26 @@ Be specific and actionable. Format as structured JSON.`;
     apply();
   }
   function init(){
-    var host = document.getElementById('themeSwitcher');
-    if (host && !document.getElementById('langToggleBtn')){
+    if (!document.getElementById('langToggleBtn')){
       var b = document.createElement('button');
       b.type = 'button';
       b.id = 'langToggleBtn';
-      b.className = 'theme-swatch';
-      b.style.cssText = 'width:auto;padding:0 8px;font-size:11px;font-weight:700;background:rgba(47,255,210,0.14);border:1px solid #2fffd2;color:#2fffd2;border-radius:4px;cursor:pointer;';
+      b.className = 't3mp-lang-btn'; /* 不复用 .theme-swatch，避免被主题逻辑接管 */
+      b.style.cssText = 'width:auto;padding:0 8px;font-size:11px;font-weight:700;background:rgba(47,255,210,0.14);border:1px solid #2fffd2;color:#2fffd2;border-radius:4px;cursor:pointer;line-height:18px;';
       b.addEventListener('click', toggle);
-      host.parentNode.insertBefore(b, host.nextSibling);
+      var host = document.getElementById('themeSwitcher');
+      if (host && host.parentNode) host.parentNode.insertBefore(b, host.nextSibling);
+      else {
+        var ha = document.querySelector('.header-actions');
+        if (ha) ha.appendChild(b); else document.body.appendChild(b);
+      }
     }
     apply();
   }
 
-  /* 动态内容：监听 DOM 变化，仅中文态下翻译新增节点/属性 */
-  var obs = null;
   try {
     obs = new MutationObserver(function(muts){
       if (lang() !== 'zh') return;
-      obs.takeRecords();
       for (var i=0;i<muts.length;i++){
         var m = muts[i];
         if (m.type === 'childList'){
@@ -28904,17 +28960,14 @@ Be specific and actionable. Format as structured JSON.`;
             if (n.nodeType === 1) walk(n);
             else if (n.nodeType === 3) doText(n);
           }
-        } else if (m.type === 'characterData'){
-          doText(m.target);
-        } else if (m.type === 'attributes' && ATTRS.indexOf(m.attributeName) >= 0){
-          doAttrs(m.target);
-        }
+        } else if (m.type === 'characterData') doText(m.target);
+        else if (m.type === 'attributes' && ATTRS.indexOf(m.attributeName) >= 0) doAttrs(m.target);
       }
     });
   } catch(e){ obs = null; }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ init(); if (obs) obs.observe(document.body, {childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS}); });
-  else { init(); if (obs) obs.observe(document.body, {childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS}); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ init(); if (obs) obs.observe(document.body, OBS_OPTS); });
+  else { init(); if (obs) obs.observe(document.body, OBS_OPTS); }
 
   window.t3mpI18n = { apply: apply, tr: tr, toggle: toggle };
 })();
