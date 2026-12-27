@@ -1434,6 +1434,49 @@ function parseClaudeJsonEnvelope(raw: string): { content: string; sessionId?: st
 // Character-based fallback ONLY — used when the real envelope can't be parsed (older CLI,
 // unexpected output shape). Rough on purpose: the goal is to give AgentLoop's budget check SOME
 // number instead of a permanently-zero one, not to be precise.
+interface AntigravityJsonEnvelope {
+  response?: string;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    thinking_tokens?: number;
+    cache_read_tokens?: number;
+    total_tokens?: number;
+  };
+}
+
+/**
+ * Parse Antigravity's result envelope. Empirically on `agy 1.6.4`, `thinking_tokens` is a subset
+ * of `output_tokens`, while `cache_read_tokens` (often 29k–59k tokens/turn for Antigravity's
+ * system prompt) is disjoint from `input_tokens` (`input_tokens + output_tokens === total_tokens`,
+ * excluding cache reads). Do not double-add `thinking_tokens`.
+ *
+ * `promptTokens`/`totalTokens` intentionally keep uncached `input_tokens`/`total_tokens`
+ * (excluding `cache_read_tokens`) so Antigravity's cached system prompt does not trip
+ * `AgentLoop`'s default `50000`-token budget (`src/index.ts:1290`) on turn 1.
+ */
+function parseAntigravityJsonEnvelope(raw: string): { content: string; usage?: LLMResponse['usage'] } | null {
+  let json: AntigravityJsonEnvelope;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof json.response !== 'string') return null;
+  const content = json.response.trim();
+  const u = json.usage || {};
+  const tokenValues = [u.input_tokens, u.output_tokens, u.total_tokens];
+  if (!tokenValues.some((v) => v !== undefined)
+      || tokenValues.some((v) => v !== undefined && (!Number.isFinite(v) || v < 0))) {
+    return { content };
+  }
+  const promptTokens = u.input_tokens ?? 0;
+  const completionTokens = u.output_tokens ?? 0;
+  const totalTokens = (u.total_tokens !== undefined && u.total_tokens > 0) ? u.total_tokens : promptTokens + completionTokens;
+  if (totalTokens === 0) return { content };
+  return { content, usage: { promptTokens, completionTokens, totalTokens } };
+}
+
 function estimateUsage(promptText: string, completionText: string): LLMResponse['usage'] {
   const promptTokens = Math.ceil(promptText.length / 4);
   const completionTokens = Math.ceil(completionText.length / 4);
@@ -1481,9 +1524,9 @@ class LocalAgentAdapter implements LLMProviderAdapter {
     return { agentId, agentModel };
   }
   validateConfig(): { valid: boolean; error?: string } {
-    return this.config.model ? { valid: true } : { valid: false, error: 'local-agent requires the agent id in `model` (codex|claude|hermes|opencode|omp)' };
+    return this.config.model ? { valid: true } : { valid: false, error: 'local-agent requires the agent id in `model` (codex|claude|hermes|opencode|omp|antigravity)' };
   }
-  private formatPrompt(messages: LLMMessage[], options?: ChatOptions): string {
+  private formatPrompt(messages: LLMMessage[], options?: ChatOptions, agentId?: string): string {
     const parts = [
       'You are the local-agent planning brain for T3MP3ST, an authorized offensive-security harness.',
     ];
@@ -1493,6 +1536,9 @@ class LocalAgentAdapter implements LLMProviderAdapter {
       parts.push(contract);
     } else {
       parts.push('Operate in planning, analysis, and evidence-contract mode. When the caller requests JSON, return ONLY valid JSON or the exact requested fenced block — no preamble.');
+    }
+    if (agentId === 'antigravity') {
+      parts.push('Do not invoke any built-in CLI tools or web search (including search_web); respond directly or request only the T3MP3ST tools listed above.');
     }
     if (options?.maxTokens) parts.push(`Target max output tokens: ${options.maxTokens}.`);
     for (const m of messages) parts.push(renderCliMessage(m));
@@ -1511,13 +1557,13 @@ class LocalAgentAdapter implements LLMProviderAdapter {
     if (reuseSession && this.lastSentMessages !== undefined && messages !== this.lastSentMessages) {
       this.claudeSessionId = undefined;
     }
-    const fullPrompt = this.formatPrompt(messages, options);
+    const fullPrompt = this.formatPrompt(messages, options, agentId);
     // Resuming AND still the same task's (same array object) growing transcript → send only the
     // NEW messages since last call. A resumed session already has everything up to lastSentCount;
     // resending it would duplicate the transcript into the session rather than avoiding the resend.
     // A different array (a new task) or no session yet falls through to the full prompt.
     const isDelta = reuseSession && this.claudeSessionId !== undefined && messages === this.lastSentMessages;
-    const sendPrompt = isDelta ? this.formatPrompt(messages.slice(this.lastSentCount), options) : fullPrompt;
+    const sendPrompt = isDelta ? this.formatPrompt(messages.slice(this.lastSentCount), options, agentId) : fullPrompt;
     const timeoutMs = typeof this.config.timeout === 'number' && this.config.timeout > 0 ? this.config.timeout : undefined;
     const raw = (await localAgentChat(agentId, sendPrompt, {
       model: agentModel,
@@ -1528,23 +1574,25 @@ class LocalAgentAdapter implements LLMProviderAdapter {
       fallbackPrompt: isDelta ? fullPrompt : undefined,
     })).trim();
     if (reuseSession) { this.lastSentMessages = messages; this.lastSentCount = messages.length; }
-    // Claude requests --output-format json (see local-agents.ts) so this parses to REAL usage.
-    // Anything else (parse failure, or a non-claude agent) falls back to the raw text — claude
-    // additionally gets a character-based usage ESTIMATE so its budget check is never blind again.
-    const parsed = agentId === 'claude' ? parseClaudeJsonEnvelope(raw) : null;
+    // Claude and Antigravity return JSON envelopes carrying REAL usage; anything else (parse
+    // failure or other agents) falls back to raw text, while Claude and Antigravity also get a
+    // character-based usage estimate so budget checks are never blind.
+    const claudeParsed = agentId === 'claude' ? parseClaudeJsonEnvelope(raw) : null;
+    const agyParsed = agentId === 'antigravity' ? parseAntigravityJsonEnvelope(raw) : null;
+    const parsed = claudeParsed ?? agyParsed;
     const content = parsed ? parsed.content : raw;
     // Estimate from the FULL prompt, not sendPrompt: a real envelope's promptTokens on a delta
     // call is large (input + cache_creation + cache_read for the WHOLE resumed context, confirmed
     // empirically — a resumed call's real promptTokens tracks the full conversation, not the wire
     // size of the delta). Estimating from the tiny delta text instead would undercount the budget
     // check by an order of magnitude in the one case this estimate exists to cover (PR #149 review).
-    const usage = agentId === 'claude'
-      ? (parsed?.usage ?? estimateUsage(fullPrompt, parsed?.content ?? raw))
+    const usage = (agentId === 'claude' || agentId === 'antigravity')
+      ? (parsed?.usage ?? estimateUsage(fullPrompt, content))
       : undefined;
     // Carry the session forward so the NEXT call (--resume) picks up where this one left off.
     // Empirically stable across --resume (confirmed against the real CLI), but re-capture anyway
     // in case a future CLI version rotates it.
-    if (reuseSession && parsed?.sessionId) this.claudeSessionId = parsed.sessionId;
+    if (reuseSession && claudeParsed?.sessionId) this.claudeSessionId = claudeParsed.sessionId;
     // Tool-calling over text: if the Arsenal was offered, parse the agent's tool requests so the
     // ReAct loop EXECUTES them instead of treating this planning turn as the (abstaining) final answer.
     const toolCalls = options?.tools?.length ? enforceToolCallBoundary(content, options.tools).calls : undefined;

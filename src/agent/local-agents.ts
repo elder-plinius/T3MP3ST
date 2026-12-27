@@ -2,7 +2,7 @@
 // LOCAL AGENT CONNECTORS — "bring your own already-authed agent"
 // =============================================================================
 // Detect + connect agent CLIs that already live, authenticated, on the operator's machine
-// (Claude Code, Codex, Hermes, OpenCode, Oh My Pi) and drive them headlessly as t3mp3st operators.
+// (Claude Code, Codex, Hermes, OpenCode, Oh My Pi, Antigravity) and drive them headlessly as t3mp3st operators.
 //
 // SECURITY POSTURE (important):
 //   - We NEVER read, print, log, or transmit credential contents. Auth is detected purely by the
@@ -12,8 +12,8 @@
 //     stdout (the model's reply to OUR prompt — not secrets). Everything is local + user-initiated.
 // =============================================================================
 
-import { execFile, execFileSync, spawn } from 'child_process';
-import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'fs';
+import { execFile, execFileSync, spawn, type ChildProcess, type SpawnOptions } from 'child_process';
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { homedir, tmpdir, userInfo } from 'os';
 import { join } from 'path';
 
@@ -24,6 +24,7 @@ import { join } from 'path';
 const PROVIDER_ENV_TO_STRIP = [
   'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL',
   'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_API_BASE', 'OPENAI_ORGANIZATION',
+  'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GEMINI_BASE_URL',
   'OPENROUTER_API_KEY',
   'NANOGPT_API_KEY',
 ];
@@ -80,7 +81,200 @@ function childEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-export type LocalAgentId = 'claude' | 'codex' | 'hermes' | 'opencode' | 'omp';
+export type LocalAgentId = 'claude' | 'codex' | 'hermes' | 'opencode' | 'omp' | 'antigravity';
+
+// Ephemeral strict/deny-all policy file passed via `agy --settings <file>` so Antigravity stays a
+// planning-only brain while T3MP3ST's Arsenal owns every executable tool action. Passed as a temp
+// file (not inline JSON) to avoid Windows .cmd/.bat argument quote-stripping.
+// Verified on `agy 1.6.4`: these rules deny `run_command`, `read_file`, `write_file`, `read_url`,
+// `execute_url`, `run_workflow`, and `mcp_*`; however `search_web` still executes even under
+// `toolPermission: "strict"` (`search_web(*)` and `*` deny rules are ignored by `agy 1.6.4`).
+const ANTIGRAVITY_DENY_ALL_SETTINGS = JSON.stringify({
+  agentMode: '',
+  toolPermission: 'strict',
+  disableSlashCommands: true,
+  permissions: {
+    deny: [
+      'read_file(*)',
+      'write_file(*)',
+      'read_url(*)',
+      'execute_url(*)',
+      'command(*)',
+      'unsandboxed(*)',
+      'mcp(*)',
+    ],
+  },
+});
+
+function createAgySettingsFile(): { dir: string; file: string } {
+  const dir = mkdtempSync(join(tmpdir(), 't3mp3st-agy-'));
+  const file = join(dir, 'settings.json');
+  writeFileSync(file, ANTIGRAVITY_DENY_ALL_SETTINGS, { mode: 0o600 });
+  return { dir, file };
+}
+
+/**
+ * Shared empty working directory for Antigravity spawns.
+ * Kept separate from the per-call `t3mp3st-agy-*` settings dir so no process holds a `cwd` handle
+ * on the directory we immediately delete in `close` (which causes `EPERM` leaks on Windows), and
+ * so `agy` does not see a brand-new workspace path on every turn.
+ */
+function getAgyIsolatedCwd(): string {
+  const dir = join(tmpdir(), 't3mp3st-agy-cwd');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+function agyStreamArgs(settingsFile: string, timeoutMs: number, model?: string): string[] {
+  return [
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--disable-slash-commands',
+    '--settings', settingsFile,
+    '--print-timeout', `${Math.max(1, Math.ceil(timeoutMs / 1000))}s`,
+    ...(model ? ['--model', model] : []),
+  ];
+}
+
+function agyUserPayload(prompt: string): string {
+  return JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n';
+}
+
+const AGY_DIAGNOSTIC_TAIL_MAX = 4000;
+const AGY_MAX_PENDING_LINE = 8_000_000;
+
+export interface AntigravityStreamParser {
+  push(chunk: string): void;
+  finish(): AntigravityStreamResult | null;
+  diagnosticTail(): string;
+}
+
+/**
+ * Incrementally parse Antigravity `stream-json` NDJSON chunks without retaining unbounded output.
+ * Keeps `explicitResult` (`{"event":"result",...}`) separate from `standaloneResult` so a trailing
+ * non-event JSON line can never clobber an explicit terminal result event, bounds any single
+ * incomplete line buffer, and bounds retained diagnostic text so >8MB of `step_update` deltas never
+ * drops the final `result` event.
+ */
+export function createAgyStreamParser(): AntigravityStreamParser {
+  let pending = '';
+  let droppingLine = false;
+  let explicitResult: AntigravityStreamResult | null = null;
+  let standaloneResult: AntigravityStreamResult | null = null;
+  let tail = '';
+
+  const recordTail = (text: string): void => {
+    if (!text) return;
+    if (text.length >= AGY_DIAGNOSTIC_TAIL_MAX) {
+      tail = text.slice(-AGY_DIAGNOSTIC_TAIL_MAX);
+    } else {
+      tail = (tail ? `${tail}\n${text}` : text).slice(-AGY_DIAGNOSTIC_TAIL_MAX);
+    }
+  };
+
+  const parseLine = (line: string): void => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (!trimmed.startsWith('{')) {
+      recordTail(trimmed);
+      return;
+    }
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      if (obj.event === 'result' && obj.result && typeof obj.result === 'object') {
+        explicitResult = obj.result as AntigravityStreamResult;
+      } else if (!obj.event && (typeof obj.response === 'string' || typeof obj.status === 'string')) {
+        standaloneResult = obj as unknown as AntigravityStreamResult;
+      } else if (obj.event !== 'step_update' && obj.event !== 'init') {
+        recordTail(trimmed);
+      }
+    } catch {
+      recordTail(trimmed);
+    }
+  };
+
+  return {
+    push(chunk: string): void {
+      if (!chunk) return;
+      let offset = 0;
+      while (offset < chunk.length) {
+        if (droppingLine) {
+          const nl = chunk.indexOf('\n', offset);
+          if (nl < 0) {
+            recordTail(chunk.slice(offset));
+            return;
+          }
+          recordTail(chunk.slice(offset, nl));
+          droppingLine = false;
+          offset = nl + 1;
+          continue;
+        }
+        const nl = chunk.indexOf('\n', offset);
+        if (nl >= 0) {
+          const segment = chunk.slice(offset, nl);
+          if (pending.length + segment.length > AGY_MAX_PENDING_LINE) {
+            recordTail(
+              segment.length >= AGY_DIAGNOSTIC_TAIL_MAX
+                ? segment
+                : pending.slice(-(AGY_DIAGNOSTIC_TAIL_MAX - segment.length)) + segment,
+            );
+            pending = '';
+          } else {
+            parseLine(pending ? pending + segment : segment);
+            pending = '';
+          }
+          offset = nl + 1;
+          continue;
+        }
+        const rest = chunk.slice(offset);
+        if (pending.length + rest.length > AGY_MAX_PENDING_LINE) {
+          recordTail(
+            rest.length >= AGY_DIAGNOSTIC_TAIL_MAX
+              ? rest
+              : pending.slice(-(AGY_DIAGNOSTIC_TAIL_MAX - rest.length)) + rest,
+          );
+          pending = '';
+          droppingLine = true;
+        } else {
+          pending += rest;
+        }
+        return;
+      }
+    },
+    finish(): AntigravityStreamResult | null {
+      if (pending) {
+        parseLine(pending);
+        pending = '';
+      }
+      droppingLine = false;
+      return explicitResult ?? standaloneResult;
+    },
+    diagnosticTail(): string {
+      return tail;
+    },
+  };
+}
+
+export interface AntigravityStreamResult {
+  status?: string;
+  response?: string;
+  error?: string;
+  conversation_id?: string;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    thinking_tokens?: number;
+    cache_read_tokens?: number;
+    total_tokens?: number;
+  };
+}
+
+/** Extract the terminal result payload from Antigravity `stream-json` NDJSON (or standalone JSON). */
+export function extractAntigravityStreamResult(raw: string): AntigravityStreamResult | null {
+  const parser = createAgyStreamParser();
+  parser.push(raw);
+  return parser.finish();
+}
 
 /** Apply an authoritative bulk selection; single-agent connects remain additive. */
 export function syncLocalAgentSelection<T>(
@@ -109,8 +303,10 @@ interface AgentSpec {
   authArtifacts: string[];
   /** macOS keychain fallback service name */
   keychainService?: string;
+  /** exit-code-only auth probe args (stdout/stderr are never read or logged) */
+  authCheckArgs?: string[];
   /** build the argv for a headless one-shot prompt */
-  oneShot: (prompt: string, model?: string) => string[];
+  oneShot: (prompt: string, model?: string, settingsFile?: string) => string[];
 }
 
 const SPECS: AgentSpec[] = [
@@ -187,6 +383,19 @@ const SPECS: AgentSpec[] = [
     parseVersion: (o) => (o.match(/[\d]+\.[\d]+(\.[\d]+)?/) || ['?'])[0],
     authArtifacts: ['~/.omp/agent/agent.db'],
     oneShot: (p, m) => ['--no-tools', '-p', ...(m ? ['--model', m] : []), p],
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    vendor: 'Google',
+    bin: 'agy',
+    blurb: 'Google Antigravity CLI',
+    invokeHint: 'agy --input-format stream-json --output-format stream-json (internal tools denied by T3MP3ST)',
+    versionArgs: ['--version'],
+    parseVersion: (o) => (o.match(/[\d]+\.[\d]+(\.[\d]+)?/) || ['?'])[0],
+    authArtifacts: [],
+    authCheckArgs: ['login', '--status'],
+    oneShot: (_p, m, settingsFile) => agyStreamArgs(settingsFile ?? '', 600000, m),
   },
 ];
 
@@ -282,15 +491,26 @@ function wellKnownBinDirs(home: string): string[] {
 export function resolveBin(bin: string): string | undefined {
   if (isWin32()) {
     try {
-      const out = execFileSync('where.exe', [bin], { encoding: 'utf8', timeout: 5000 });
+      const out = execFileSync('where.exe', [bin], {
+        encoding: 'utf8',
+        timeout: 5000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
       const hits = out.split(NEWLINE_RE).map((h) => h.trim()).filter(Boolean);
-      return (
+      const hit =
         hits.find((h) => /\.exe$/i.test(h)) ??
         hits.find((h) => /\.cmd$/i.test(h)) ??
         hits.find((h) => /\.bat$/i.test(h)) ??
-        hits[0]
-      );
-    } catch { return undefined; }
+        hits[0];
+      if (hit) return hit;
+    } catch { /* fall through to Antigravity's official installer path */ }
+    if (bin === 'agy') {
+      const fallback = localAppData('agy/bin/agy.exe');
+      try {
+        if (existsSync(fallback) && statSync(fallback).isFile()) return fallback;
+      } catch { /* missing or inaccessible */ }
+    }
+    return undefined;
   }
   if (bin.includes('/')) return bin;
   const path = process.env.PATH || '';
@@ -318,9 +538,25 @@ export function resolveBin(bin: string): string | undefined {
  * the command tail with its own quoting rules. Letting Node launch the resolved shim with shell:true
  * uses Node's patched argument escaping path, so adversarial prompt text stays a literal argument.
  */
-function spawnAgent(resolvedBin: string, args: string[], options: import('child_process').SpawnOptions): import('child_process').ChildProcess {
+function spawnAgent(resolvedBin: string, args: string[], options: SpawnOptions): ChildProcess {
   if (needsShell(resolvedBin)) return spawn(resolvedBin, args, { ...options, shell: true });
   return spawn(resolvedBin, args, { ...options, shell: false });
+}
+
+function killChildOnTimeout(child: ChildProcess): void {
+  if (isWin32() && child.pid !== undefined) {
+    try {
+      // Do not call child.kill() synchronously ahead of taskkill: killing the cmd.exe shim first
+      // orphans its child process tree before `taskkill /t /f` can walk and terminate it.
+      execFile('taskkill', ['/pid', String(child.pid), '/t', '/f'], (err) => {
+        if (err) {
+          try { child.kill('SIGKILL'); } catch { /* noop */ }
+        }
+      });
+      return;
+    } catch { /* fall through to child.kill */ }
+  }
+  try { child.kill('SIGKILL'); } catch { /* noop */ }
 }
 
 function needsShell(resolvedBin: string): boolean {
@@ -343,6 +579,25 @@ function authState(spec: AgentSpec): { authed: boolean; method?: string } {
   return { authed: false };
 }
 
+function checkAuth(spec: AgentSpec, exe: string): Promise<{ authed: boolean; method?: string }> {
+  const staticAuth = authState(spec);
+  if (staticAuth.authed || !spec.authCheckArgs?.length) return Promise.resolve(staticAuth);
+  const args = spec.authCheckArgs;
+  return new Promise((resolve) => {
+    try {
+      // Exit-code-only check: stdout/stderr are never read, stored, or logged.
+      execFile(
+        exe,
+        args,
+        { timeout: 15000, env: agentChildEnv(spec.id), shell: needsShell(exe) },
+        (err) => resolve(err ? { authed: false } : { authed: true, method: 'cli-status' }),
+      );
+    } catch {
+      resolve({ authed: false });
+    }
+  });
+}
+
 function detectOne(spec: AgentSpec): Promise<AgentDetection> {
   const base = {
     id: spec.id, label: spec.label, vendor: spec.vendor, bin: spec.bin,
@@ -356,22 +611,8 @@ function detectOne(spec: AgentSpec): Promise<AgentDetection> {
       resolve({ ...base, installed: false, authed: false, ready: false });
       return;
     }
-    const installedNoVersion = () => {
-      const auth = authState(spec);
-      resolve({
-        ...base, installed: true, path: exe !== spec.bin ? exe : undefined, version: '?',
-        authed: auth.authed, authMethod: auth.method, ready: auth.authed,
-      });
-    };
-    try {
-      execFile(exe, spec.versionArgs, { timeout: 8000, shell: needsShell(exe) }, (err, stdout) => {
-        if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
-          resolve({ ...base, installed: false, authed: false, ready: false });
-          return;
-        }
-        // even a non-zero exit but no ENOENT means the binary exists
-        const version = spec.parseVersion(String(stdout || ''));
-        const auth = authState(spec);
+    const resolveInstalled = (version: string) => {
+      checkAuth(spec, exe).then((auth) => {
         resolve({
           ...base,
           installed: true,
@@ -382,10 +623,21 @@ function detectOne(spec: AgentSpec): Promise<AgentDetection> {
           ready: auth.authed,
         });
       });
+    };
+    try {
+      execFile(exe, spec.versionArgs, { timeout: 8000, shell: needsShell(exe) }, (err, stdout) => {
+        if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+          resolve({ ...base, installed: false, authed: false, ready: false });
+          return;
+        }
+        // even a non-zero exit but no ENOENT means the binary exists
+        const version = spec.parseVersion(String(stdout || ''));
+        resolveInstalled(version);
+      });
     } catch {
       // Synchronous spawn failures (for example restricted child-process creation) should not reject
       // the whole detection batch; the binary exists, but its version could not be probed.
-      installedNoVersion();
+      resolveInstalled('?');
     }
   });
 }
@@ -426,6 +678,45 @@ function envTimeoutMs(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function validateAgyResult(
+  agyResult: AntigravityStreamResult | null,
+  code: number | null,
+  errOut: string,
+  diagnosticTail: string,
+  maxErrorLen: number,
+): { ok: true; result: AntigravityStreamResult; response: string } | { ok: false; error: string; output?: string } {
+  if (!agyResult) {
+    const diag = errOut.trim() || diagnosticTail.trim();
+    const msg = diag
+      ? `antigravity exited without a terminal result event (${diag})`
+      : 'antigravity exited without a terminal result event';
+    return { ok: false, error: msg.slice(0, maxErrorLen) };
+  }
+  if (agyResult.status && agyResult.status !== 'SUCCESS') {
+    return {
+      ok: false,
+      error: (agyResult.error?.trim() || `antigravity exited with status ${agyResult.status}`).slice(0, maxErrorLen),
+    };
+  }
+  if (code !== 0) {
+    return {
+      ok: false,
+      error: (agyResult.error?.trim() || errOut.trim() || `exited with code ${code}`).slice(0, maxErrorLen),
+    };
+  }
+  if (typeof agyResult.response !== 'string' || !agyResult.response.trim()) {
+    return {
+      ok: false,
+      error: (agyResult.error?.trim() || errOut.trim() || 'antigravity returned an empty response').slice(0, maxErrorLen),
+    };
+  }
+  const semanticError = agentFailureOutput(agyResult.response);
+  if (semanticError) {
+    return { ok: false, error: semanticError, output: agyResult.response.trim() };
+  }
+  return { ok: true, result: agyResult, response: agyResult.response };
+}
+
 /**
  * Drive a connected agent with a one-shot headless prompt (real round-trip — SPENDS the agent's quota).
  * Used by /ping (liveness proof) and /dispatch (actually using the operator).
@@ -438,34 +729,84 @@ export function runLocalAgent(
   const spec = getSpec(id);
   const t0 = Date.now();
   if (!spec) return Promise.resolve({ ok: false, latencyMs: 0, output: '', error: `unknown agent: ${id}` });
-  const args = spec.oneShot(prompt, opts.model);
+  const isAgy = id === 'antigravity';
   const timeoutMs = opts.timeoutMs ?? envTimeoutMs('T3MP3ST_LOCAL_AGENT_TIMEOUT_MS', 600000);
   const maxChars = opts.maxChars ?? 4000;
   // child env: provider keys stripped + HOME pinned to the real agent home (see childEnv).
   const env = agentChildEnv(id);
-  const resolvedBin = resolveBin(spec.bin) || spec.bin;
+  let agySettings: { dir: string; file: string } | null = null;
+  const cleanupSettings = () => {
+    if (agySettings) {
+      try { rmSync(agySettings.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* noop */ }
+    }
+  };
   return new Promise((resolve) => {
-    // stdin:'ignore' so the agent doesn't stall waiting on piped input (e.g. `claude -p`'s 3s stdin wait).
-    const child = spawnAgent(resolvedBin, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let child: ChildProcess;
+    try {
+      agySettings = isAgy ? createAgySettingsFile() : null;
+      const agyCwd = isAgy ? getAgyIsolatedCwd() : undefined;
+      const args = isAgy && agySettings
+        ? agyStreamArgs(agySettings.file, timeoutMs, opts.model)
+        : spec.oneShot(prompt, opts.model);
+      const resolvedBin = resolveBin(spec.bin) || spec.bin;
+      // stdin:'ignore' for non-agy agents so they don't stall waiting on piped input (e.g. `claude -p`'s 3s stdin wait).
+      // Antigravity uses stream-json over stdin so arbitrary prompts never hit argv parsing/length limits.
+      const spawnOpts: SpawnOptions = {
+        env,
+        stdio: [isAgy ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        ...(agyCwd ? { cwd: agyCwd } : {}),
+      };
+      child = spawnAgent(resolvedBin, args, spawnOpts);
+    } catch (e) {
+      cleanupSettings();
+      resolve({ ok: false, latencyMs: Date.now() - t0, output: '', error: (e as Error).message });
+      return;
+    }
+    const agyParser = isAgy ? createAgyStreamParser() : null;
     let out = '';
     let errOut = '';
     let done = false;
     const finish = (r: AgentRunResult): void => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
     const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch { /* noop */ }
-      finish({ ok: false, latencyMs: Date.now() - t0, output: out.trim().slice(0, maxChars), error: `timed out after ${timeoutMs}ms` });
+      killChildOnTimeout(child);
+      const partial = agyParser ? '' : out.trim().slice(0, maxChars);
+      finish({ ok: false, latencyMs: Date.now() - t0, output: partial, error: `timed out after ${timeoutMs}ms` });
     }, timeoutMs);
-    child.stdout?.on('data', (d) => { if (out.length < 1_000_000) out += String(d); });
-    child.stderr?.on('data', (d) => { if (errOut.length < 100_000) errOut += String(d); });
-    child.on('error', (e) => finish({ ok: false, latencyMs: Date.now() - t0, output: '', error: (e as Error).message }));
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => {
+      if (agyParser) agyParser.push(d);
+      else if (out.length < 1_000_000) out += d;
+    });
+    child.stderr?.on('data', (d: string) => { if (errOut.length < 100_000) errOut += d; });
+    child.on('error', (e) => {
+      cleanupSettings();
+      finish({ ok: false, latencyMs: Date.now() - t0, output: '', error: (e as Error).message });
+    });
     child.on('close', (code) => {
+      // Clean up unconditionally (even after timeout already resolved `done = true`) so Windows
+      // releases handles on `cwd` / `settings.json` before `rmSync` runs.
+      cleanupSettings();
       const latencyMs = Date.now() - t0;
+      if (agyParser) {
+        const v = validateAgyResult(agyParser.finish(), code, errOut, agyParser.diagnosticTail(), 300);
+        if (v.ok) finish({ ok: true, latencyMs, output: v.response.trim().slice(0, maxChars) });
+        else finish({ ok: false, latencyMs, output: (v.output ?? '').slice(0, maxChars), error: v.error });
+        return;
+      }
       const output = out.trim().slice(0, maxChars);
       const semanticError = agentFailureOutput(output);
       if (code === 0 && !semanticError) finish({ ok: true, latencyMs, output });
       else if (semanticError) finish({ ok: false, latencyMs, output, error: semanticError });
       else finish({ ok: false, latencyMs, output, error: (errOut.trim() || `exited with code ${code}`).slice(0, 300) });
     });
+    if (isAgy && child.stdin) {
+      child.stdin.on('error', () => { /* child exited early; close/error handler reports failure */ });
+      try {
+        child.stdin.write(agyUserPayload(prompt));
+        child.stdin.end();
+      } catch { /* child exited early */ }
+    }
   });
 }
 
@@ -485,9 +826,10 @@ export function pingLocalAgent(id: string, prompt?: string, timeoutMs?: number):
 /**
  * Drive a connected agent as the LLM BACKEND for the mission/operator flow — a long-prompt one-shot
  * that returns ONLY the model's reply text (no CLI banner). Claude, Codex, OpenCode, and Oh My Pi feed
- * the prompt via STDIN (robust for long planning prompts); Codex uses --output-last-message for a
- * clean reply, while Hermes takes the prompt as an arg. Provider keys are stripped so each CLI uses its own
- * login (no API key needed). Throws on non-zero exit / timeout so the LLMBackbone retry/fallback fires.
+ * the prompt via STDIN (robust for long planning prompts); Antigravity feeds it via stream-json STDIN;
+ * Codex uses --output-last-message for a clean reply, while Hermes takes the prompt as an arg. Provider
+ * keys are stripped so each CLI uses its own login (no API key needed). Throws on non-zero exit / timeout
+ * so the LLMBackbone retry/fallback fires.
  */
 export function localAgentChat(id: string, prompt: string, opts: { model?: string; timeoutMs?: number; sessionId?: string; fallbackPrompt?: string } = {}): Promise<string> {
   const spec = getSpec(id);
@@ -502,46 +844,94 @@ export function localAgentChat(id: string, prompt: string, opts: { model?: strin
   let viaStdin = true;
   let outFile: string | null = null;
   let workDir: string | null = null;
-  if (id === 'claude') {
-    // json (not text): the envelope carries REAL per-call token usage (input/output tokens
-    // plus prompt-cache creation/read) that LocalAgentAdapter.chat() parses to drive
-    // AgentLoop's token budget check. text mode reports no usage at all.
-    claudeArgsNoResume = ['-p', '--output-format', 'json', ...(model ? ['--model', model] : [])];
-    // --resume continues a prior Claude Code session (LocalAgentAdapter tracks the id) so the CLI
-    // carries the accumulated transcript itself instead of the caller resending it every turn.
-    args = opts.sessionId
-      ? ['-p', '--output-format', 'json', '--resume', opts.sessionId, ...(model ? ['--model', model] : [])]
-      : claudeArgsNoResume;
-  } else if (id === 'codex') {
-    workDir = mkdtempSync(join(tmpdir(), 't3mp3st-codexllm-'));
-    outFile = join(workDir, 'reply.txt');
-    args = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '--sandbox', 'read-only', '--output-last-message', outFile, ...(model ? ['-m', model] : [])];
-  } else if (id === 'opencode') {
-    args = ['run', ...(model ? ['--model', model] : [])];
-  } else if (id === 'omp') {
-    // Piped stdin selects OMP's one-shot print mode. Its own tools stay disabled so the model may
-    // request actions through T3MP3ST's text contract while Arsenal remains the execution boundary.
-    args = ['--no-tools', ...(model ? ['--model', model] : [])];
-  } else { // hermes — takes the prompt as an arg
-    args = ['-z', prompt, ...(hermesYoloEnabled() ? ['--yolo'] : []), ...(model ? ['-m', model] : [])];
-    viaStdin = false;
+  let agyCwd: string | undefined;
+  const cleanup = () => { if (workDir) { try { rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* noop */ } } };
+  let resolvedBin: string;
+  try {
+    if (id === 'claude') {
+      // json (not text): the envelope carries REAL per-call token usage (input/output tokens
+      // plus prompt-cache creation/read) that LocalAgentAdapter.chat() parses to drive
+      // AgentLoop's token budget check. text mode reports no usage at all.
+      claudeArgsNoResume = ['-p', '--output-format', 'json', ...(model ? ['--model', model] : [])];
+      // --resume continues a prior Claude Code session (LocalAgentAdapter tracks the id) so the CLI
+      // carries the accumulated transcript itself instead of the caller resending it every turn.
+      args = opts.sessionId
+        ? ['-p', '--output-format', 'json', '--resume', opts.sessionId, ...(model ? ['--model', model] : [])]
+        : claudeArgsNoResume;
+    } else if (id === 'codex') {
+      workDir = mkdtempSync(join(tmpdir(), 't3mp3st-codexllm-'));
+      outFile = join(workDir, 'reply.txt');
+      args = ['exec', '--ephemeral', '--skip-git-repo-check', '--color', 'never', '--sandbox', 'read-only', '--output-last-message', outFile, ...(model ? ['-m', model] : [])];
+    } else if (id === 'opencode') {
+      args = ['run', ...(model ? ['--model', model] : [])];
+    } else if (id === 'omp') {
+      // Piped stdin selects OMP's one-shot print mode. Its own tools stay disabled so the model may
+      // request actions through T3MP3ST's text contract while Arsenal remains the execution boundary.
+      args = ['--no-tools', ...(model ? ['--model', model] : [])];
+    } else if (id === 'antigravity') {
+      // stream-json stdin avoids OS argv length limits and returns per-turn usage; --settings denies
+      // every executable tool so Arsenal stays the sole execution boundary.
+      const agySettings = createAgySettingsFile();
+      workDir = agySettings.dir;
+      agyCwd = getAgyIsolatedCwd();
+      args = agyStreamArgs(agySettings.file, timeoutMs, model);
+    } else { // hermes — takes the prompt as an arg
+      args = ['-z', prompt, ...(hermesYoloEnabled() ? ['--yolo'] : []), ...(model ? ['-m', model] : [])];
+      viaStdin = false;
+    }
+    resolvedBin = resolveBin(spec.bin) || spec.bin;
+  } catch (e) {
+    cleanup();
+    return Promise.reject(e);
   }
 
-  const cleanup = () => { if (workDir) { try { rmSync(workDir, { recursive: true, force: true }); } catch { /* noop */ } } };
-  const resolvedBin = resolveBin(spec.bin) || spec.bin;
   const runOnce = (argv: string[], promptToSend: string): Promise<string> => new Promise((resolve, reject) => {
-    const child = spawnAgent(resolvedBin, argv, { env, stdio: [viaStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    let child: ChildProcess;
+    try {
+      const spawnOpts: SpawnOptions = {
+        env,
+        stdio: [viaStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        ...(agyCwd ? { cwd: agyCwd } : {}),
+      };
+      child = spawnAgent(resolvedBin, argv, spawnOpts);
+    } catch (e) {
+      cleanup();
+      reject(e);
+      return;
+    }
+    const agyParser = id === 'antigravity' ? createAgyStreamParser() : null;
     let out = '';
     let errOut = '';
     let done = false;
-    const finish = (fn: () => void) => { if (!done) { done = true; clearTimeout(timer); cleanup(); fn(); } };
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* noop */ } finish(() => reject(new Error(`${id} timed out after ${timeoutMs}ms`))); }, timeoutMs);
-    child.stdout?.on('data', (d) => { if (out.length < 8_000_000) out += String(d); });
-    child.stderr?.on('data', (d) => { if (errOut.length < 200_000) errOut += String(d); });
-    child.on('error', (e) => finish(() => reject(e)));
+    const finish = (fn: () => void) => { if (!done) { done = true; clearTimeout(timer); fn(); } };
+    const timer = setTimeout(() => {
+      killChildOnTimeout(child);
+      finish(() => reject(new Error(`${id} timed out after ${timeoutMs}ms`)));
+    }, timeoutMs);
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => {
+      if (agyParser) agyParser.push(d);
+      else if (out.length < 8_000_000) out += d;
+    });
+    child.stderr?.on('data', (d: string) => { if (errOut.length < 200_000) errOut += d; });
+    child.on('error', (e) => {
+      cleanup();
+      finish(() => reject(e));
+    });
     child.on('close', (code) => {
+      if (agyParser) {
+        cleanup();
+        const v = validateAgyResult(agyParser.finish(), code, errOut, agyParser.diagnosticTail(), 800);
+        finish(() => {
+          if (v.ok) resolve(JSON.stringify(v.result));
+          else reject(new Error(v.error));
+        });
+        return;
+      }
       let content = out.trim();
       if (outFile) { try { content = (readFileSync(outFile, 'utf8').trim() || content); } catch { /* fall back to stdout */ } }
+      cleanup();
       finish(() => {
         const semanticError = agentFailureOutput(content);
         if (code === 0 && content && !semanticError) resolve(content);
@@ -549,7 +939,16 @@ export function localAgentChat(id: string, prompt: string, opts: { model?: strin
         else reject(new Error((errOut.trim() || content || `exited with code ${code}`).slice(0, 800)));
       });
     });
-    if (viaStdin && child.stdin) { child.stdin.write(promptToSend); child.stdin.end(); }
+    if (viaStdin && child.stdin) {
+      child.stdin.on('error', () => { /* child exited early; close/error handler rejects */ });
+      const payload = id === 'antigravity'
+        ? agyUserPayload(promptToSend)
+        : promptToSend;
+      try {
+        child.stdin.write(payload);
+        child.stdin.end();
+      } catch { /* child exited early */ }
+    }
   });
 
   const first = runOnce(args, prompt);
