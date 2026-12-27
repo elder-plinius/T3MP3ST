@@ -35,6 +35,7 @@ const TOOLS = [{
 }];
 const localBackbone = () => new LLMBackbone({ provider: 'local-agent', model: 'codex' } as never);
 const claudeBackbone = () => new LLMBackbone({ provider: 'local-agent', model: 'claude' } as never);
+const antigravityBackbone = () => new LLMBackbone({ provider: 'local-agent', model: 'antigravity' } as never);
 const codexBackbone = () => new LLMBackbone({ provider: 'codex', model: 'codex-default' } as never);
 
 describe('parseTextToolCalls — happy path + drift tolerance', () => {
@@ -192,6 +193,75 @@ describe('Claude local-agent usage accounting (#139)', () => {
     expect(res.toolCalls?.[0]?.name).toBe('nmap_scan');
     expect(res.finishReason).toBe('tool_calls');
     expect(res.usage?.totalTokens).toBe(15);
+  });
+});
+
+describe('Antigravity local-agent usage accounting & tool calling', () => {
+  it('extracts trimmed response and real input/output/total token usage', async () => {
+    cli.mockResolvedValueOnce(JSON.stringify({
+      status: 'SUCCESS',
+      response: 'PONG\n',
+      usage: {
+        input_tokens: 100,
+        output_tokens: 20,
+        thinking_tokens: 15,
+        cache_read_tokens: 50,
+        total_tokens: 120,
+      },
+    }));
+
+    const res = await antigravityBackbone().chat([{ role: 'user', content: 'ping' }]);
+
+    expect(res.content).toBe('PONG');
+    expect(res.usage).toEqual({ promptTokens: 100, completionTokens: 20, totalTokens: 120 });
+  });
+
+  it.each([
+    ['missing', { response: 'fallback' }],
+    ['empty', { response: 'fallback', usage: {} }],
+    ['zero', { response: 'fallback', usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }],
+    ['malformed', { response: 'fallback', usage: { input_tokens: 'many', output_tokens: 2 } }],
+    ['negative', { response: 'fallback', usage: { input_tokens: -1, output_tokens: 2 } }],
+  ])('retains response and estimates usage when usage is %s', async (_case, envelope) => {
+    cli.mockResolvedValueOnce(JSON.stringify(envelope));
+
+    const res = await antigravityBackbone().chat([{ role: 'user', content: 'hello' }]);
+
+    expect(res.content).toBe('fallback');
+    expect(res.usage?.promptTokens).toBeGreaterThan(0);
+    expect(res.usage?.completionTokens).toBe(Math.ceil('fallback'.length / 4));
+    expect(res.usage?.totalTokens).toBe((res.usage?.promptTokens || 0) + (res.usage?.completionTokens || 0));
+  });
+
+  it('estimates usage and preserves raw content when the CLI does not return JSON', async () => {
+    cli.mockResolvedValueOnce('plain reply');
+
+    const res = await antigravityBackbone().chat([{ role: 'user', content: 'hello' }]);
+
+    expect(res.content).toBe('plain reply');
+    expect(res.usage?.totalTokens).toBeGreaterThan(0);
+  });
+
+  it('parses tool calls from response rather than the envelope', async () => {
+    cli.mockResolvedValueOnce(JSON.stringify({
+      status: 'SUCCESS',
+      response: '{"tool_calls":[{"name":"nmap_scan","arguments":{"target":"x"}}]}',
+      usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    }));
+
+    const res = await antigravityBackbone().chatWithTools([{ role: 'user', content: 'scan' }], TOOLS as never);
+
+    expect(res.toolCalls?.[0]?.name).toBe('nmap_scan');
+    expect(res.finishReason).toBe('tool_calls');
+    expect(res.usage?.totalTokens).toBe(15);
+  });
+
+  it('splits an "antigravity::model" spec so the picked model reaches localAgentChat', async () => {
+    cli.mockResolvedValueOnce(JSON.stringify({ status: 'SUCCESS', response: 'done' }));
+    await new LLMBackbone({ provider: 'local-agent', model: 'antigravity::gemini-4-neon-high' } as never)
+      .chat([{ role: 'user', content: 'hello' }]);
+    expect(cli.mock.calls.at(-1)?.[0]).toBe('antigravity');
+    expect(cli.mock.calls.at(-1)?.[2]).toMatchObject({ model: 'gemini-4-neon-high' });
   });
 });
 

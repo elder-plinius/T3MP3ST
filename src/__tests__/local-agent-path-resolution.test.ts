@@ -34,6 +34,37 @@ if [ "$1" = "--version" ]; then echo "omp 1.2.3"; exit 0; fi
 prompt=$(cat)
 printf '%s\\n' "$*|$prompt"
 `;
+const FAKE_AGY = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.6.4"; exit 0; fi
+if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+  if [ "\${FAKE_AGY_AUTHED:-1}" = "1" ]; then exit 0; fi
+  exit 1
+fi
+settings_file=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--settings" ]; then settings_file="$arg"; fi
+  prev="$arg"
+done
+settings_content=""
+if [ -n "$settings_file" ] && [ -f "$settings_file" ]; then
+  settings_content=$(cat "$settings_file")
+fi
+case "$*" in
+  *--input-format*stream-json*)
+    prompt=$(cat)
+    if [ "\${FAKE_AGY_STATUS:-SUCCESS}" = "ERROR" ]; then
+      printf '{"event":"result","result":{"status":"ERROR","response":"","error":"bad model"}}\\n'
+      exit 1
+    fi
+    printf '{"event":"init","conversation_id":"c1","init":{"permission_mode":"strict"}}\\n'
+    printf '{"event":"result","result":{"status":"SUCCESS","response":"ok","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}\\n'
+    ;;
+  *)
+    printf '%s\\n' "$*|$settings_content"
+    ;;
+esac
+`;
 const tmpDirs: string[] = [];
 const savedEnv = { PATH: process.env.PATH, AGENT_HOME: process.env.T3MP3ST_AGENT_HOME };
 
@@ -215,6 +246,33 @@ describe.runIf(process.platform !== 'win32')('detectLocalAgents — wiring: a we
     expect(agents.find((a) => a.id === 'opencode')).toMatchObject({ installed: true, authed: true, ready: true, version: '1.2.3' });
     expect(agents.find((a) => a.id === 'omp')).toMatchObject({ installed: true, authed: true, ready: true, version: '1.2.3' });
   });
+
+  it('detects Antigravity authentication via exit-code-only login --status', async () => {
+    const home = scratch();
+    const binDir = join(home, '.local', 'bin');
+    putExe(binDir, 'agy', FAKE_AGY);
+    process.env.T3MP3ST_AGENT_HOME = home;
+    process.env.PATH = '/usr/bin:/bin';
+    delete process.env.T3MP3ST_DISABLE_LOCAL_AGENTS;
+
+    const prevAuth = process.env.FAKE_AGY_AUTHED;
+    try {
+      process.env.FAKE_AGY_AUTHED = '1';
+      const authedAgents = await detectLocalAgents();
+      expect(authedAgents.find((a) => a.id === 'antigravity')).toMatchObject({
+        installed: true, authed: true, ready: true, authMethod: 'cli-status', version: '1.6.4',
+      });
+
+      process.env.FAKE_AGY_AUTHED = '0';
+      const unauthedAgents = await detectLocalAgents();
+      expect(unauthedAgents.find((a) => a.id === 'antigravity')).toMatchObject({
+        installed: true, authed: false, ready: false, version: '1.6.4',
+      });
+    } finally {
+      if (prevAuth === undefined) delete process.env.FAKE_AGY_AUTHED;
+      else process.env.FAKE_AGY_AUTHED = prevAuth;
+    }
+  });
 });
 
 describe.runIf(process.platform !== 'win32')('spawn call-sites use the resolved path (issue #78 — detected-but-unspawnable would be worse)', () => {
@@ -282,6 +340,48 @@ describe.runIf(process.platform !== 'win32')('spawn call-sites use the resolved 
     await expect(localAgentChat('omp', 'long planning prompt', {
       model: 'openai-codex/gpt-5', timeoutMs: 4000,
     })).resolves.toBe('--no-tools --model openai-codex/gpt-5|long planning prompt');
+  });
+
+  it('keeps Antigravity tools denied on the one-shot ping/dispatch path', async () => {
+    const home = scratch();
+    putExe(join(home, '.local', 'bin'), 'agy', FAKE_AGY);
+    process.env.T3MP3ST_AGENT_HOME = home;
+    process.env.PATH = '/usr/bin:/bin';
+
+    const res = await runLocalAgent('antigravity', 'ping', { model: 'gemini-4-neon-high', timeoutMs: 4000 });
+    expect(res.ok).toBe(true);
+    expect(res.output).toContain('--disable-slash-commands');
+    expect(res.output).toContain('--model gemini-4-neon-high');
+    expect(res.output).toContain('"toolPermission":"strict"');
+    expect(res.output).toContain('"command(*)"');
+  });
+
+  it('drives Antigravity through stream-json stdin and rejects on ERROR status', async () => {
+    const home = scratch();
+    putExe(join(home, '.local', 'bin'), 'agy', FAKE_AGY);
+    process.env.T3MP3ST_AGENT_HOME = home;
+    process.env.PATH = '/usr/bin:/bin';
+
+    const prevStatus = process.env.FAKE_AGY_STATUS;
+    try {
+      process.env.FAKE_AGY_STATUS = 'SUCCESS';
+      const out = await localAgentChat('antigravity', 'long planning prompt', {
+        model: 'gemini-4-neon-high', timeoutMs: 4000,
+      });
+      expect(JSON.parse(out)).toMatchObject({
+        status: 'SUCCESS',
+        response: 'ok',
+        usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 },
+      });
+
+      process.env.FAKE_AGY_STATUS = 'ERROR';
+      await expect(localAgentChat('antigravity', 'long planning prompt', {
+        model: 'missing-model', timeoutMs: 4000,
+      })).rejects.toThrow(/bad model/);
+    } finally {
+      if (prevStatus === undefined) delete process.env.FAKE_AGY_STATUS;
+      else process.env.FAKE_AGY_STATUS = prevStatus;
+    }
   });
 });
 

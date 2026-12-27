@@ -671,7 +671,7 @@ export const AVAILABLE_MODELS: Record<LLMProvider, ModelInfo[]> = {
   ],
   'local-agent': [
     // Connected local agent CLIs used AS the LLM backend — no API key (each uses its own login).
-    // The chosen agent id (codex|claude|hermes|opencode|omp) travels in the `model` field.
+    // The chosen agent id (codex|claude|hermes|opencode|omp|antigravity) travels in the `model` field.
     {
       id: 'codex',
       name: 'Codex (local CLI)',
@@ -707,6 +707,14 @@ export const AVAILABLE_MODELS: Record<LLMProvider, ModelInfo[]> = {
     {
       id: 'omp',
       name: 'Oh My Pi (local CLI)',
+      provider: 'LocalAgent',
+      contextWindow: 200000,
+      maxOutput: 8192,
+      capabilities: ['reasoning', 'code', 'analysis', 'agents', 'local-cli'],
+    },
+    {
+      id: 'antigravity',
+      name: 'Antigravity (local CLI)',
       provider: 'LocalAgent',
       contextWindow: 200000,
       maxOutput: 8192,
@@ -1038,7 +1046,7 @@ class ConfigManager {
         break;
       case 'local-agent':
         // Keyless backbone: the mission is routed through a connected local CLI agent
-        // (Claude Code / Codex / Hermes / OpenCode / Oh My Pi), each using its own login — no API key or base
+        // (Claude Code / Codex / Hermes / OpenCode / Oh My Pi / Antigravity), each using its own login — no API key or base
         // URL. The chosen agent id travels in `model`, optionally with the selected
         // underlying model after "::" (for example "claude::opus").
         actualModel = model || 'claude';
