@@ -263,6 +263,22 @@ describe('Antigravity local-agent usage accounting & tool calling', () => {
     expect(cli.mock.calls.at(-1)?.[0]).toBe('antigravity');
     expect(cli.mock.calls.at(-1)?.[2]).toMatchObject({ model: 'gemini-4-neon-high' });
   });
+
+  it('appends the built-in CLI tool/web-search prohibition to Antigravity prompts', async () => {
+    cli.mockResolvedValueOnce(JSON.stringify({ status: 'SUCCESS', response: 'done' }));
+    await antigravityBackbone().chatWithTools([{ role: 'user', content: 'scan' }], TOOLS as never);
+    const prompt = String(cli.mock.calls.at(-1)?.[1] || '');
+    expect(prompt).toContain('Do not invoke any built-in CLI tools or web search (including search_web); respond directly or request only the T3MP3ST tools listed above.');
+  });
+
+  it('validates local-agent config requires a non-empty agent id and lists antigravity', () => {
+    const invalid = new LLMBackbone({ provider: 'local-agent', model: '' } as never).validateConfig();
+    expect(invalid.valid).toBe(false);
+    expect(invalid.error).toContain('antigravity');
+
+    const valid = antigravityBackbone().validateConfig();
+    expect(valid).toEqual({ valid: true });
+  });
 });
 
 describe('Claude local-agent session resume (Tier 2)', () => {

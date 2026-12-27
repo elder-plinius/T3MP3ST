@@ -1446,9 +1446,14 @@ interface AntigravityJsonEnvelope {
 }
 
 /**
- * Parse Antigravity's result envelope. Empirically on `agy 1.6.4`, `cache_read_tokens` is a subset
- * of `input_tokens` and `thinking_tokens` is a subset of `output_tokens`
- * (`input_tokens + output_tokens === total_tokens`), so do not double-add them.
+ * Parse Antigravity's result envelope. Empirically on `agy 1.6.4`, `thinking_tokens` is a subset
+ * of `output_tokens`, while `cache_read_tokens` (often 29k–59k tokens/turn for Antigravity's
+ * system prompt) is disjoint from `input_tokens` (`input_tokens + output_tokens === total_tokens`,
+ * excluding cache reads). Do not double-add `thinking_tokens`.
+ *
+ * `promptTokens`/`totalTokens` intentionally keep uncached `input_tokens`/`total_tokens`
+ * (excluding `cache_read_tokens`) so Antigravity's cached system prompt does not trip
+ * `AgentLoop`'s default `50000`-token budget (`src/index.ts:1290`) on turn 1.
  */
 function parseAntigravityJsonEnvelope(raw: string): { content: string; usage?: LLMResponse['usage'] } | null {
   let json: AntigravityJsonEnvelope;
@@ -1521,7 +1526,7 @@ class LocalAgentAdapter implements LLMProviderAdapter {
   validateConfig(): { valid: boolean; error?: string } {
     return this.config.model ? { valid: true } : { valid: false, error: 'local-agent requires the agent id in `model` (codex|claude|hermes|opencode|omp|antigravity)' };
   }
-  private formatPrompt(messages: LLMMessage[], options?: ChatOptions): string {
+  private formatPrompt(messages: LLMMessage[], options?: ChatOptions, agentId?: string): string {
     const parts = [
       'You are the local-agent planning brain for T3MP3ST, an authorized offensive-security harness.',
     ];
@@ -1531,6 +1536,9 @@ class LocalAgentAdapter implements LLMProviderAdapter {
       parts.push(contract);
     } else {
       parts.push('Operate in planning, analysis, and evidence-contract mode. When the caller requests JSON, return ONLY valid JSON or the exact requested fenced block — no preamble.');
+    }
+    if (agentId === 'antigravity') {
+      parts.push('Do not invoke any built-in CLI tools or web search (including search_web); respond directly or request only the T3MP3ST tools listed above.');
     }
     if (options?.maxTokens) parts.push(`Target max output tokens: ${options.maxTokens}.`);
     for (const m of messages) parts.push(renderCliMessage(m));
@@ -1549,13 +1557,13 @@ class LocalAgentAdapter implements LLMProviderAdapter {
     if (reuseSession && this.lastSentMessages !== undefined && messages !== this.lastSentMessages) {
       this.claudeSessionId = undefined;
     }
-    const fullPrompt = this.formatPrompt(messages, options);
+    const fullPrompt = this.formatPrompt(messages, options, agentId);
     // Resuming AND still the same task's (same array object) growing transcript → send only the
     // NEW messages since last call. A resumed session already has everything up to lastSentCount;
     // resending it would duplicate the transcript into the session rather than avoiding the resend.
     // A different array (a new task) or no session yet falls through to the full prompt.
     const isDelta = reuseSession && this.claudeSessionId !== undefined && messages === this.lastSentMessages;
-    const sendPrompt = isDelta ? this.formatPrompt(messages.slice(this.lastSentCount), options) : fullPrompt;
+    const sendPrompt = isDelta ? this.formatPrompt(messages.slice(this.lastSentCount), options, agentId) : fullPrompt;
     const timeoutMs = typeof this.config.timeout === 'number' && this.config.timeout > 0 ? this.config.timeout : undefined;
     const raw = (await localAgentChat(agentId, sendPrompt, {
       model: agentModel,

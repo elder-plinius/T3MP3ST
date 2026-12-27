@@ -4,10 +4,11 @@
  * and auth state never interfere.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import {
+  createAgyStreamParser,
   detectLocalAgents,
   extractAntigravityStreamResult,
   localAgentChat,
@@ -26,7 +27,7 @@ const EXPECTED_DENY_RULES = [
 ];
 
 const MOCK_AGY_SCRIPT = `
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 
 const args = process.argv.slice(2);
 if (args[0] === '--version') {
@@ -37,58 +38,108 @@ if (args[0] === 'login' && args[1] === '--status') {
   process.exit(process.env.FAKE_AGY_AUTHED === '1' ? 0 : 1);
 }
 
+const mode = process.env.FAKE_AGY_MODE || 'ok';
+if (mode === 'early-exit-no-stdin') {
+  process.stderr.write('invalid startup config');
+  process.exit(1);
+}
+
 const settingsIdx = args.indexOf('--settings');
 const settingsFile = settingsIdx >= 0 ? args[settingsIdx + 1] : '';
-const settings = settingsFile ? JSON.parse(readFileSync(settingsFile, 'utf8')) : null;
-
-if (args.includes('--input-format') && args.includes('stream-json')) {
-  let stdin = '';
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (chunk) => { stdin += chunk; });
-  process.stdin.on('end', () => {
-    const mode = process.env.FAKE_AGY_MODE || 'ok';
-    if (mode === 'error') {
-      console.log(JSON.stringify({
-        event: 'result',
-        result: { status: 'ERROR', response: '', error: 'unknown model slug' },
-      }));
-      process.exit(1);
-    }
-    if (mode === 'semantic-error') {
-      console.log(JSON.stringify({
-        event: 'result',
-        result: { status: 'SUCCESS', response: 'API call failed: quota exceeded' },
-      }));
-      process.exit(0);
-    }
-    const parsedInput = JSON.parse(stdin.trim());
-    console.log(JSON.stringify({
-      event: 'init',
-      conversation_id: 'conv-test-1',
-      init: { permission_mode: 'strict' },
-    }));
-    console.log(JSON.stringify({
-      event: 'step_update',
-      step_update: { step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'PONG' },
-    }));
-    console.log(JSON.stringify({
-      event: 'result',
-      result: {
-        status: 'SUCCESS',
-        conversation_id: 'conv-test-1',
-        response: JSON.stringify({ args, settingsFile, settings, parsedInput }),
-        usage: {
-          input_tokens: 120,
-          output_tokens: 8,
-          thinking_tokens: 3,
-          cache_read_tokens: 40,
-          total_tokens: 128,
-        },
-      },
-    }));
-  });
+if (mode === 'hang' && process.env.FAKE_AGY_MARKER && settingsFile) {
+  writeFileSync(process.env.FAKE_AGY_MARKER, settingsFile, 'utf8');
+  setTimeout(() => {}, 30000);
 } else {
-  console.log(JSON.stringify({ args, settingsFile, settings }));
+  const settings = settingsFile ? JSON.parse(readFileSync(settingsFile, 'utf8')) : null;
+  if (args.includes('--input-format') && args.includes('stream-json')) {
+    let stdin = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => { stdin += chunk; });
+    process.stdin.on('end', () => {
+      if (mode === 'error') {
+        console.log(JSON.stringify({
+          event: 'result',
+          result: { status: 'ERROR', response: '', error: 'unknown model slug' },
+        }));
+        process.exit(1);
+      }
+      if (mode === 'semantic-error') {
+        console.log(JSON.stringify({
+          event: 'result',
+          result: { status: 'SUCCESS', response: 'API call failed: quota exceeded' },
+        }));
+        process.exit(0);
+      }
+      if (mode === 'no-result') {
+        console.log(JSON.stringify({ event: 'init', conversation_id: 'conv-no-result' }));
+        console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, text_delta: 'partial' } }));
+        process.exit(0);
+      }
+      if (mode === 'missing-response') {
+        console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS' } }));
+        process.exit(0);
+      }
+      if (mode === 'whitespace-response') {
+        console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '   ' } }));
+        process.exit(0);
+      }
+      if (mode === 'large-stream') {
+        console.log(JSON.stringify({ event: 'init', conversation_id: 'conv-large' }));
+        const chunkLine = JSON.stringify({
+          event: 'step_update',
+          step_update: { step_index: 1, state: 'RUNNING', text_delta: 'x'.repeat(2000) },
+        }) + '\\n';
+        const writeChunks = (remaining) => {
+          while (remaining > 0) {
+            remaining--;
+            if (!process.stdout.write(chunkLine)) {
+              process.stdout.once('drain', () => writeChunks(remaining));
+              return;
+            }
+          }
+          process.stdout.write(JSON.stringify({
+            event: 'result',
+            result: { status: 'SUCCESS', conversation_id: 'conv-large', response: 'LARGE_STREAM_OK' },
+          }) + '\\n');
+        };
+        writeChunks(4300); // > 8.6 MB of step_update lines before terminal result
+        return;
+      }
+      const parsedInput = JSON.parse(stdin.trim());
+      const leakedEnv = {
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
+        GOOGLE_GEMINI_BASE_URL: process.env.GOOGLE_GEMINI_BASE_URL,
+      };
+      console.log(JSON.stringify({
+        event: 'init',
+        conversation_id: 'conv-test-1',
+        init: { permission_mode: 'strict' },
+      }));
+      console.log(JSON.stringify({
+        event: 'step_update',
+        step_update: { step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'PONG' },
+      }));
+      console.log(JSON.stringify({
+        event: 'result',
+        result: {
+          status: 'SUCCESS',
+          conversation_id: 'conv-test-1',
+          response: JSON.stringify({ args, cwd: process.cwd(), settingsFile, settings, parsedInput, leakedEnv }),
+          usage: {
+            input_tokens: 120,
+            output_tokens: 8,
+            thinking_tokens: 3,
+            cache_read_tokens: 40,
+            total_tokens: 128,
+          },
+        },
+      }));
+    });
+  } else {
+    console.error('unexpected non-stream-json invocation:', args);
+    process.exit(2);
+  }
 }
 `;
 
@@ -100,6 +151,10 @@ const savedEnv = {
   T3MP3ST_DISABLE_LOCAL_AGENTS: process.env.T3MP3ST_DISABLE_LOCAL_AGENTS,
   FAKE_AGY_AUTHED: process.env.FAKE_AGY_AUTHED,
   FAKE_AGY_MODE: process.env.FAKE_AGY_MODE,
+  FAKE_AGY_MARKER: process.env.FAKE_AGY_MARKER,
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
+  GOOGLE_GEMINI_BASE_URL: process.env.GOOGLE_GEMINI_BASE_URL,
 };
 
 function restoreEnvVar(name: keyof typeof savedEnv): void {
@@ -145,6 +200,10 @@ afterEach(() => {
   restoreEnvVar('T3MP3ST_DISABLE_LOCAL_AGENTS');
   restoreEnvVar('FAKE_AGY_AUTHED');
   restoreEnvVar('FAKE_AGY_MODE');
+  restoreEnvVar('FAKE_AGY_MARKER');
+  restoreEnvVar('GEMINI_API_KEY');
+  restoreEnvVar('GOOGLE_API_KEY');
+  restoreEnvVar('GOOGLE_GEMINI_BASE_URL');
   for (const d of tmpDirs.splice(0)) {
     try { rmSync(d, { recursive: true, force: true }); } catch { /* noop */ }
   }
@@ -198,6 +257,54 @@ describe('extractAntigravityStreamResult', () => {
   it('returns null for non-JSON plain text', () => {
     expect(extractAntigravityStreamResult('plain text without envelope')).toBeNull();
   });
+
+  it('does not let a trailing standalone JSON line overwrite an explicit result event', () => {
+    const ndjson = [
+      JSON.stringify({
+        event: 'result',
+        result: { status: 'SUCCESS', response: 'real answer', conversation_id: 'c1' },
+      }),
+      JSON.stringify({ status: 'ok' }),
+    ].join('\n');
+
+    expect(extractAntigravityStreamResult(ndjson)).toEqual({
+      status: 'SUCCESS',
+      response: 'real answer',
+      conversation_id: 'c1',
+    });
+  });
+
+  it('drops an oversized newline-free line (>8MB) and still extracts a subsequent result event', () => {
+    const parser = createAgyStreamParser();
+    parser.push('x'.repeat(8_500_000));
+    parser.push('tail-fragment\n');
+    parser.push(JSON.stringify({
+      event: 'result',
+      result: { status: 'SUCCESS', response: 'AFTER_OVERSIZED_LINE', conversation_id: 'c-cap' },
+    }) + '\n');
+
+    expect(parser.finish()).toEqual({
+      status: 'SUCCESS',
+      response: 'AFTER_OVERSIZED_LINE',
+      conversation_id: 'c-cap',
+    });
+    expect(parser.diagnosticTail().length).toBeLessThanOrEqual(4000);
+    expect(parser.diagnosticTail()).toContain('tail-fragment');
+
+    const singleChunkParser = createAgyStreamParser();
+    singleChunkParser.push(
+      'y'.repeat(8_200_000) + '\n' +
+      JSON.stringify({
+        event: 'result',
+        result: { status: 'SUCCESS', response: 'SINGLE_CHUNK_OK' },
+      }) + '\n',
+    );
+    expect(singleChunkParser.finish()).toEqual({
+      status: 'SUCCESS',
+      response: 'SINGLE_CHUNK_OK',
+    });
+    expect(singleChunkParser.diagnosticTail().length).toBeLessThanOrEqual(4000);
+  });
 });
 
 describe('Antigravity CLI local-agent connector', () => {
@@ -229,28 +336,43 @@ describe('Antigravity CLI local-agent connector', () => {
     });
   });
 
-  it('runs one-shot dispatch with strict deny-all settings and cleans up temp dir', async () => {
+  it('runs one-shot dispatch via stream-json stdin with isolated cwd, stripped Gemini env, strict deny-all settings, and temp-dir cleanup', async () => {
     setupFakeAgy();
+    process.env.GEMINI_API_KEY = 'should-be-stripped';
+    process.env.GOOGLE_API_KEY = 'should-be-stripped';
+    process.env.GOOGLE_GEMINI_BASE_URL = 'https://example.invalid';
 
-    // Use a whitespace-free prompt so the Windows `.cmd` test shim (spawned with shell:true)
-    // preserves it as one argv token; the real `agy.exe` runs with shell:false.
-    const res = await runLocalAgent('antigravity', 'hello', {
+    const res = await runLocalAgent('antigravity', 'Reply with: "OK HELLO"', {
       model: 'gemini-4-neon-high',
       timeoutMs: 8000,
+      maxChars: 10_000,
     });
     expect(res.ok).toBe(true);
     const payload = JSON.parse(res.output) as {
       args: string[];
+      cwd: string;
       settingsFile: string;
       settings: { agentMode: string; toolPermission: string; disableSlashCommands: boolean; permissions: { deny: string[] } };
+      parsedInput: { event: string; message: { content: string } };
+      leakedEnv: Record<string, string | undefined>;
     };
-    expect(payload.args).toContain('-p');
-    expect(payload.args).toContain('hello');
-    expect(payload.args).toContain('--output-format');
-    expect(payload.args).toContain('text');
-    expect(payload.args).toContain('--disable-slash-commands');
-    expect(payload.args).toContain('--model');
-    expect(payload.args).toContain('gemini-4-neon-high');
+    expect(payload.args).toEqual(expect.arrayContaining([
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--disable-slash-commands',
+      '--settings', payload.settingsFile,
+      '--print-timeout', '8s',
+      '--model', 'gemini-4-neon-high',
+    ]));
+    expect(payload.args).not.toContain('-p');
+    expect(payload.cwd).toBe(join(tmpdir(), 't3mp3st-agy-cwd'));
+    expect(payload.cwd).not.toBe(dirname(payload.settingsFile));
+    expect(payload.cwd).not.toBe(process.cwd());
+    expect(payload.parsedInput).toEqual({
+      event: 'user',
+      message: { content: 'Reply with: "OK HELLO"' },
+    });
+    expect(payload.leakedEnv).toEqual({});
     expect(payload.settings).toEqual({
       agentMode: '',
       toolPermission: 'strict',
@@ -260,9 +382,38 @@ describe('Antigravity CLI local-agent connector', () => {
     expect(existsSync(dirname(payload.settingsFile))).toBe(false);
   });
 
-  it('streams NDJSON prompts in localAgentChat with strict deny-all settings and cleans up temp dir', async () => {
+  it('passes flag-like and >35KB prompts safely over stdin in runLocalAgent', async () => {
+    setupFakeAgy();
+    const cases = [
+      '--help',
+      '--dangerously-skip-permissions',
+      'a'.repeat(40_000),
+    ];
+    for (const prompt of cases) {
+      const res = await runLocalAgent('antigravity', prompt, { timeoutMs: 8000, maxChars: 100_000 });
+      expect(res.ok).toBe(true);
+      const payload = JSON.parse(res.output) as {
+        args: string[];
+        parsedInput: { event: string; message: { content: string } };
+        settingsFile: string;
+      };
+      expect(payload.parsedInput).toEqual({ event: 'user', message: { content: prompt } });
+      expect(payload.args).not.toContain(prompt);
+      expect(existsSync(dirname(payload.settingsFile))).toBe(false);
+    }
+  });
+
+  it('does not expose <prompt> HTML tags in antigravity invokeHint', async () => {
+    setupFakeAgy();
+    process.env.FAKE_AGY_AUTHED = '1';
+    const agent = (await detectLocalAgents()).find((a) => a.id === 'antigravity');
+    expect(agent?.invokeHint).toBe('agy --input-format stream-json --output-format stream-json (internal tools denied by T3MP3ST)');
+  });
+
+  it('streams NDJSON prompts in localAgentChat with isolated cwd, --print-timeout, strict deny-all settings, and cleans up temp dir', async () => {
     setupFakeAgy();
     process.env.FAKE_AGY_MODE = 'ok';
+    process.env.GEMINI_API_KEY = 'should-be-stripped';
 
     const raw = await localAgentChat('antigravity', 'long planning prompt', {
       model: 'gemini-4-neon-high',
@@ -278,17 +429,24 @@ describe('Antigravity CLI local-agent connector', () => {
 
     const payload = JSON.parse(result.response) as {
       args: string[];
+      cwd: string;
       settingsFile: string;
       settings: { toolPermission: string; disableSlashCommands: boolean; permissions: { deny: string[] } };
       parsedInput: { event: string; message: { content: string } };
+      leakedEnv: Record<string, string | undefined>;
     };
     expect(payload.args).toEqual(expect.arrayContaining([
       '--input-format', 'stream-json',
       '--output-format', 'stream-json',
       '--disable-slash-commands',
       '--settings', payload.settingsFile,
+      '--print-timeout', '8s',
       '--model', 'gemini-4-neon-high',
     ]));
+    expect(payload.cwd).toBe(join(tmpdir(), 't3mp3st-agy-cwd'));
+    expect(payload.cwd).not.toBe(dirname(payload.settingsFile));
+    expect(payload.cwd).not.toBe(process.cwd());
+    expect(payload.leakedEnv).toEqual({});
     expect(payload.settings.toolPermission).toBe('strict');
     expect(payload.settings.disableSlashCommands).toBe(true);
     expect(payload.settings.permissions.deny).toEqual(EXPECTED_DENY_RULES);
@@ -297,6 +455,59 @@ describe('Antigravity CLI local-agent connector', () => {
       message: { content: 'long planning prompt' },
     });
     expect(existsSync(dirname(payload.settingsFile))).toBe(false);
+  });
+
+  it('handles early exit without draining stdin on a ~512KB prompt without crashing', async () => {
+    setupFakeAgy();
+    process.env.FAKE_AGY_MODE = 'early-exit-no-stdin';
+    const bigPrompt = 'Z'.repeat(512 * 1024);
+
+    const runRes = await runLocalAgent('antigravity', bigPrompt, { timeoutMs: 8000 });
+    expect(runRes.ok).toBe(false);
+    expect(runRes.error).toMatch(/invalid startup config|without a terminal result event/i);
+
+    await expect(localAgentChat('antigravity', bigPrompt, {
+      timeoutMs: 8000,
+    })).rejects.toThrow(/invalid startup config|without a terminal result event/i);
+  });
+
+  it('extracts the terminal result event even after >8MB of step_update lines', async () => {
+    setupFakeAgy();
+    process.env.FAKE_AGY_MODE = 'large-stream';
+
+    const raw = await localAgentChat('antigravity', 'stream a lot', { timeoutMs: 15000 });
+    expect(JSON.parse(raw)).toMatchObject({
+      status: 'SUCCESS',
+      response: 'LARGE_STREAM_OK',
+    });
+  });
+
+  it('fails cleanly when agy exits 0 without a terminal result event', async () => {
+    setupFakeAgy();
+    process.env.FAKE_AGY_MODE = 'no-result';
+
+    const runRes = await runLocalAgent('antigravity', 'prompt', { timeoutMs: 8000 });
+    expect(runRes.ok).toBe(false);
+    expect(runRes.error).toMatch(/antigravity exited without a terminal result event/i);
+
+    await expect(localAgentChat('antigravity', 'prompt', {
+      timeoutMs: 8000,
+    })).rejects.toThrow(/antigravity exited without a terminal result event/i);
+  });
+
+  it('fails cleanly when status SUCCESS has missing or whitespace-only response', async () => {
+    setupFakeAgy();
+
+    for (const mode of ['missing-response', 'whitespace-response']) {
+      process.env.FAKE_AGY_MODE = mode;
+      const runRes = await runLocalAgent('antigravity', 'prompt', { timeoutMs: 8000 });
+      expect(runRes.ok).toBe(false);
+      expect(runRes.error).toMatch(/empty response/i);
+
+      await expect(localAgentChat('antigravity', 'prompt', {
+        timeoutMs: 8000,
+      })).rejects.toThrow(/empty response/i);
+    }
   });
 
   it('rejects cleanly when Antigravity returns status ERROR', async () => {
@@ -316,6 +527,29 @@ describe('Antigravity CLI local-agent connector', () => {
     await expect(localAgentChat('antigravity', 'prompt', {
       timeoutMs: 8000,
     })).rejects.toThrow(/API call failed/i);
+  });
+
+  it('cleans up the temp settings dir after timeout once child exits', async () => {
+    setupFakeAgy();
+    const markerDir = mkdtempSync(join(tmpdir(), 't3mp3st-agy-marker-'));
+    tmpDirs.push(markerDir);
+    const markerFile = join(markerDir, 'settings-path.txt');
+    process.env.FAKE_AGY_MODE = 'hang';
+    process.env.FAKE_AGY_MARKER = markerFile;
+
+    await expect(localAgentChat('antigravity', 'wait forever', {
+      timeoutMs: 600,
+    })).rejects.toThrow(/timed out after 600ms/i);
+
+    const settingsFile = existsSync(markerFile) ? readFileSync(markerFile, 'utf8').trim() : '';
+    if (settingsFile) {
+      const settingsDir = dirname(settingsFile);
+      const deadline = Date.now() + 5000;
+      while (existsSync(settingsDir) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(existsSync(settingsDir)).toBe(false);
+    }
   });
 
   it.runIf(process.platform === 'win32')('resolves agy.exe from LOCALAPPDATA fallback on Windows when absent from PATH', () => {

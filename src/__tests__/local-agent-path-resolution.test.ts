@@ -58,10 +58,17 @@ case "$*" in
       exit 1
     fi
     printf '{"event":"init","conversation_id":"c1","init":{"permission_mode":"strict"}}\\n'
-    printf '{"event":"result","result":{"status":"SUCCESS","response":"ok","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}\\n'
+    if [ "\${FAKE_AGY_ECHO_ARGS:-0}" = "1" ]; then
+      escaped_args=$(printf '%s' "$*" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')
+      escaped_settings=$(printf '%s' "$settings_content" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')
+      printf '{"event":"result","result":{"status":"SUCCESS","response":"%s|%s","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}\\n' "$escaped_args" "$escaped_settings"
+    else
+      printf '{"event":"result","result":{"status":"SUCCESS","response":"ok","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}\\n'
+    fi
     ;;
   *)
-    printf '%s\\n' "$*|$settings_content"
+    printf 'unexpected non-stream-json invocation: %s\\n' "$*" >&2
+    exit 2
     ;;
 esac
 `;
@@ -348,12 +355,22 @@ describe.runIf(process.platform !== 'win32')('spawn call-sites use the resolved 
     process.env.T3MP3ST_AGENT_HOME = home;
     process.env.PATH = '/usr/bin:/bin';
 
-    const res = await runLocalAgent('antigravity', 'ping', { model: 'gemini-4-neon-high', timeoutMs: 4000 });
-    expect(res.ok).toBe(true);
-    expect(res.output).toContain('--disable-slash-commands');
-    expect(res.output).toContain('--model gemini-4-neon-high');
-    expect(res.output).toContain('"toolPermission":"strict"');
-    expect(res.output).toContain('"command(*)"');
+    const prevEcho = process.env.FAKE_AGY_ECHO_ARGS;
+    try {
+      process.env.FAKE_AGY_ECHO_ARGS = '1';
+      const res = await runLocalAgent('antigravity', 'ping', { model: 'gemini-4-neon-high', timeoutMs: 4000 });
+      expect(res.ok).toBe(true);
+      expect(res.output).toContain('--input-format stream-json');
+      expect(res.output).toContain('--output-format stream-json');
+      expect(res.output).toContain('--print-timeout 4s');
+      expect(res.output).toContain('--disable-slash-commands');
+      expect(res.output).toContain('--model gemini-4-neon-high');
+      expect(res.output).toContain('"toolPermission":"strict"');
+      expect(res.output).toContain('"command(*)"');
+    } finally {
+      if (prevEcho === undefined) delete process.env.FAKE_AGY_ECHO_ARGS;
+      else process.env.FAKE_AGY_ECHO_ARGS = prevEcho;
+    }
   });
 
   it('drives Antigravity through stream-json stdin and rejects on ERROR status', async () => {
