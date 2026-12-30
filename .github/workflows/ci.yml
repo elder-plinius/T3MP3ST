@@ -33,6 +33,12 @@ jobs:
       - run: npm ci
       - name: Run PR correctness gate
         run: npm run test:pr
+      - name: Verify and clean field:drill ledger artifacts
+        env:
+          T3MP3ST_STATE_DIR: ${{ runner.temp }}/t3mp3st-state
+        run: |
+          python3 scripts/cleanup-field-drill.py --self-test
+          python3 scripts/cleanup-field-drill.py --no-backup
       - name: Resolve comparison base
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

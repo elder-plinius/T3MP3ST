@@ -35,6 +35,7 @@
     "server": "tsx src/server.ts",
     "server:prod": "node dist/server.js",
     "field:drill": "node scripts/field-drill.mjs",
+    "field:drill:clean": "python3 scripts/cleanup-field-drill.py",
     "exploit:smoke": "node scripts/exploit-chain-smoke.mjs",
     "arsenal:smoke": "node scripts/arsenal-smoke.mjs",
     "arsenal:doctor": "node scripts/arsenal-doctor.mjs",
